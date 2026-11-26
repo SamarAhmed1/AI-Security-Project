@@ -1,0 +1,1 @@
+Deferred controls: authentication.py (human sessions/MFA), authorization.py (RBAC and ownership), agent_identity.py (signed scoped credentials), tool_permissions.py (workflow allow-list), rate_limits.py (quotas), output_validation.py (sink checks). No permissive authentication stub is represented as a security control. All V0.1 routes are unauthenticated development routes.
