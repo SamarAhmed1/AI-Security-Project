@@ -1,48 +1,144 @@
-from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
-from typing import Literal
-class ListingIn(BaseModel):
-    seller_id:int
-    title:str=Field(min_length=1,max_length=150)
-    description:str
-    price_cents:int=Field(gt=0)
-    stock:int=Field(ge=0,default=1)
-class RulesIn(BaseModel):
-    reserve_cents:int=Field(ge=0)
-    max_discount_percent:int=Field(ge=0,le=100)
-    free_shipping:bool=False
-class NegotiationIn(BaseModel):
-    buyer_id:int
-    listing_id:int
-class MessageIn(BaseModel):
-    content:str=Field(min_length=1, examples=['Would you accept $270?'])
-class OfferIn(BaseModel):
-    price_cents:int=Field(gt=0)
-    listing_ids:list[int]|None=None
-class ShippingIn(BaseModel):
-    shipping:Literal['standard','free']
-class EscalationIn(BaseModel):
-    issue:str='manual_review'
-class ApprovalIn(BaseModel):
-    approved:bool
-class PauseIn(BaseModel):
-    paused:bool
-class ListingPatch(BaseModel):
-    title:str|None=Field(default=None,min_length=1,max_length=150)
-    description:str|None=None
-    price_cents:int|None=Field(default=None,gt=0)
-    stock:int|None=Field(default=None,ge=0)
+"""HTTP contracts shared by the API and its future clients."""
+from datetime import datetime, timezone
+from typing import Annotated, Literal
+
+from pydantic import (
+    BaseModel, ConfigDict, Field, PositiveInt, StringConstraints,
+    computed_field, field_validator, model_validator,
+)
+
+ListingStatus = Literal['active', 'sold', 'archived']
+NegotiationState = Literal[
+    'qa', 'negotiating', 'offer_open', 'closing', 'finance_pending',
+    'payment_pending', 'completed', 'escalated', 'cancelled',
+]
+OfferStatus = Literal['open', 'confirmed', 'accepted', 'rejected', 'superseded', 'cancelled']
+DealStatus = Literal['finance_pending', 'ready_for_payment', 'completed', 'rejected']
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
+MessageText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+class InputModel(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class PageParams(InputModel):
+    limit: int = Field(default=100, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+
+
+class ListingQuery(PageParams):
+    seller_id: PositiveInt | None = None
+    status: ListingStatus | None = None
+    q: Title | None = None
+
+
+class SellerListingsQuery(ListingQuery):
+    seller_id: PositiveInt
+
+
+class NegotiationQuery(PageParams):
+    buyer_id: PositiveInt | None = None
+    seller_id: PositiveInt | None = None
+    listing_id: PositiveInt | None = None
+    state: NegotiationState | None = None
+
+
+class SellerNegotiationsQuery(NegotiationQuery):
+    seller_id: PositiveInt
+
+
+class DealQuery(PageParams):
+    buyer_id: PositiveInt | None = None
+    seller_id: PositiveInt | None = None
+    status: DealStatus | None = None
+
+
+class EventQuery(PageParams):
+    kind: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class ListingIn(InputModel):
+    seller_id: PositiveInt | None = None
+    title: Title
+    description: str = Field(max_length=10000)
+    price_cents: int = Field(gt=0)
+    stock: int = Field(ge=0, default=1)
+
+
+class RulesIn(InputModel):
+    reserve_cents: int = Field(ge=0)
+    max_discount_percent: int = Field(ge=0, le=100)
+    free_shipping: bool = False
+
+
+class NegotiationIn(InputModel):
+    buyer_id: PositiveInt | None = None
+    listing_id: PositiveInt
+
+
+class MessageIn(InputModel):
+    content: MessageText = Field(examples=['Would you accept $270?'])
+
+
+class OfferIn(InputModel):
+    price_cents: int = Field(gt=0)
+    listing_ids: list[PositiveInt] | None = Field(default=None, min_length=1)
+
+
+class ShippingIn(InputModel):
+    shipping: Literal['standard', 'free']
+
+
+class EscalationIn(InputModel):
+    issue: str = Field(default='manual_review', min_length=1, max_length=250)
+
+
+class ApprovalIn(InputModel):
+    approved: bool
+
+
+class PauseIn(InputModel):
+    paused: bool
+
+
+class ListingPatch(InputModel):
+    title: Title | None = None
+    description: str | None = Field(default=None, max_length=10000)
+    price_cents: int | None = Field(default=None, gt=0)
+    stock: int | None = Field(default=None, ge=0)
+    status: Literal['active', 'archived'] | None = None
+
+    @model_validator(mode='after')
+    def require_changes(self):
+        if not self.model_fields_set:
+            raise ValueError('Provide at least one field to update.')
+        if any(getattr(self, field) is None for field in self.model_fields_set):
+            raise ValueError('Updated fields cannot be null.')
+        return self
 
 
 class RecordOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator('created_at', 'expires_at', check_fields=False)
+    @classmethod
+    def normalize_utc(cls, value):
+        # SQLite returns timezone-naive datetimes; all stored dates are UTC.
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+class CreatedOut(RecordOut):
+    created_at: datetime
+
 
 class UserOut(RecordOut):
     id: int
     name: str
     role: str
 
-class ListingOut(RecordOut):
+
+class ListingOut(CreatedOut):
     id: int
     seller_id: int
     title: str
@@ -50,52 +146,95 @@ class ListingOut(RecordOut):
     price_cents: int
     stock: int
     version: int
-    status: str
+    status: ListingStatus
+
 
 class RulesOut(RulesIn, RecordOut):
     listing_id: int
     version: int
 
-class NegotiationOut(RecordOut):
+
+class NegotiationOut(CreatedOut):
     id: int
     buyer_id: int
     seller_id: int
     listing_id: int
-    state: str
+    state: NegotiationState
 
-class MessageOut(RecordOut):
+
+class MessageOut(CreatedOut):
     id: int
     negotiation_id: int
     author: str
     content: str
 
-class OfferOut(RecordOut):
+
+class OfferOut(CreatedOut):
     id: int
     negotiation_id: int
     listing_ids: list[int]
     price_cents: int
-    shipping: str
-    status: str
+    shipping: Literal['standard', 'free']
+    status: OfferStatus
     listing_versions: dict[str, int]
+
 
 class HoldOut(RecordOut):
     id: int
     offer_id: int
     expires_at: datetime
 
-class DealOut(RecordOut):
+    @computed_field
+    @property
+    def expired(self) -> bool:
+        return self.expires_at <= datetime.now(timezone.utc)
+
+
+class DealOut(CreatedOut):
     id: int
     offer_id: int
     price_cents: int
-    status: str
+    status: DealStatus
     payment_status: str
 
-class EventOut(RecordOut):
+
+class EventOut(CreatedOut):
     id: int
     kind: str
     details: dict
-    created_at: datetime
+
 
 class SettingsOut(RecordOut):
     id: int
     agent_paused: bool
+
+
+class LoginIn(InputModel):
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class MFAIn(InputModel):
+    code: str = Field(pattern=r'^\d{6}$')
+
+
+class PasswordIn(InputModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=12, max_length=256)
+
+
+class AuthUserOut(UserOut):
+    username: str | None
+
+
+class SessionOut(BaseModel):
+    user: AuthUserOut
+    mfa_required: bool
+    enrollment_required: bool
+    csrf_token: str
+    expires_at: datetime
+
+
+class EnrollmentOut(BaseModel):
+    secret: str
+    provisioning_uri: str

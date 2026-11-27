@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getHealth, getListings, type Listing } from './api'
+import { authCall, currentSession, getHealth, getListings, type HumanSession, type Listing } from './api'
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
@@ -27,6 +27,67 @@ function ProductIllustration({ lens }: { lens: boolean }) {
       </g>}
     </svg>
   )
+}
+
+function AccountPanel() {
+  const [session, setSession] = useState<HumanSession | null>(null)
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [secret, setSecret] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    currentSession(controller.signal).then(value => {
+      if (!controller.signal.aborted) setSession(value)
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('Account service unavailable. Refresh to try again.')
+    }).finally(() => { if (!controller.signal.aborted) setReady(true) })
+    return () => controller.abort()
+  }, [])
+
+  async function act(action: () => Promise<void>) {
+    setError(''); setBusy(true)
+    try { await action() } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Please try again.')
+    } finally { setBusy(false) }
+  }
+
+  return <details className="account-panel">
+    <summary>{session && !session.mfa_required ? `${session.user.name} · ${session.user.role}` : 'Sign in to your account'}</summary>
+    {!ready ? <p>Checking your session...</p> : !session ?
+      <form onSubmit={event => { event.preventDefault(); void act(async () => {
+        setSession(await authCall<HumanSession>('login', { username, password }))
+        setPassword(''); setSecret(''); setCode('')
+      }) }}>
+        <label>Username<input autoComplete="username" required value={username} onChange={event => setUsername(event.target.value)} /></label>
+        <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} /></label>
+        <button disabled={busy}>Continue</button>
+      </form> : session.mfa_required ? <div>
+        <p>Signed in as <strong>{session.user.username}</strong>. Verify your authenticator to continue.</p>
+        {session.enrollment_required && <>
+          <button disabled={busy} onClick={() => void act(async () => {
+            const enrollment = await authCall<{ secret: string }>('mfa/enroll', undefined, session.csrf_token)
+            setSecret(enrollment.secret)
+          })}>Set up authenticator</button>
+          {secret && <p>Add this setup key in your authenticator app, then enter its six-digit code: <code className="setup-key">{secret}</code></p>}
+        </>}
+        <form onSubmit={event => { event.preventDefault(); void act(async () => {
+          setSession(await authCall<HumanSession>('mfa/verify', { code }, session.csrf_token))
+          setCode(''); setSecret('')
+        }) }}>
+          <label>Authenticator code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={event => setCode(event.target.value)} /></label>
+          <button disabled={busy}>Verify</button>
+        </form>
+      </div> : <p>You are signed in as <strong>{session.user.username}</strong> with the <strong>{session.user.role}</strong> role. Role dashboards come in a later phase.</p>}
+    {session && <button disabled={busy} onClick={() => void act(async () => {
+      await authCall<void>('logout', undefined, session.csrf_token)
+      setSession(null); setSecret(''); setCode('')
+    })}>Sign out</button>}
+    {error && <p role="alert">{error}</p>}
+  </details>
 }
 
 export default function App() {
@@ -59,6 +120,7 @@ export default function App() {
         <span className="header-note">A little discovery goes a long way.</span>
       </header>
       <main>
+        <AccountPanel />
         <section className="intro" aria-labelledby="page-title">
           <p className="eyebrow">THE MARKETPLACE</p>
           <h1 id="page-title">Find your next<br /><em>great discovery.</em></h1>

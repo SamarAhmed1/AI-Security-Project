@@ -1,4 +1,4 @@
-"""Future deterministic policy boundary. NOT enforced in V0.1."""
+"""Future deterministic policy boundary. NOT enforced in V0.3."""
 from ..models import SellerRule, Listing
 
 def effective_minimum(listing: Listing, rules: SellerRule)->int:

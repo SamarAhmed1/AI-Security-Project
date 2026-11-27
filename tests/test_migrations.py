@@ -1,0 +1,73 @@
+"""Exercise upgrades on disposable databases, including unversioned Phase 1 data."""
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+import pytest
+from sqlalchemy import inspect, text
+
+from app.database import Base, migration_config, upgrade_database
+
+
+def test_adopt_phase1_preserves_existing_data(database_engine):
+    upgrade_database(database_engine, '0001')
+    with database_engine.begin() as conn:
+        conn.execute(text("INSERT INTO users (id, name, role) VALUES (17, 'Existing buyer', 'buyer'), (18, 'Existing seller', 'seller')"))
+        conn.execute(text("INSERT INTO listings (id, seller_id, title, description, price_cents, stock, version, status) VALUES (21, 18, 'Existing item', 'Keep this record', 12345, 3, 7, 'active')"))
+        conn.execute(text("INSERT INTO negotiations (id, buyer_id, seller_id, listing_id, state) VALUES (31, 17, 18, 21, 'offer_open')"))
+        conn.execute(text("INSERT INTO messages (id, negotiation_id, author, content) VALUES (41, 31, 'buyer', 'Keep this message')"))
+        conn.execute(text("INSERT INTO offers (id, negotiation_id, listing_ids, price_cents, shipping, status, listing_versions) VALUES (51, 31, '[21]', 12345, 'free', 'open', '{\"21\": 7}')"))
+        conn.execute(text("INSERT INTO holds (id, offer_id, expires_at) VALUES (61, 51, CURRENT_TIMESTAMP)"))
+        conn.execute(text("INSERT INTO deals (id, offer_id, price_cents, status, payment_status) VALUES (71, 51, 12345, 'rejected', 'not_started')"))
+        tables = [table for table in inspect(conn).get_table_names() if table != 'alembic_version']
+        columns = {table: [column['name'] for column in inspect(conn).get_columns(table)] for table in tables}
+        before = {table: conn.execute(text(f'SELECT * FROM {table} ORDER BY 1')).all() for table in tables}
+        # Simulate the actual phase 1 schema, which did not have version metadata.
+        conn.execute(text('DROP TABLE alembic_version'))
+
+    upgrade_database(database_engine)
+    upgrade_database(database_engine)  # Restarting must not duplicate or erase rows.
+
+    with database_engine.connect() as conn:
+        for table in tables:
+            selection = ', '.join(columns[table])
+            assert conn.execute(text(f'SELECT {selection} FROM {table} ORDER BY 1')).all() == before[table]
+        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '0003'
+        assert conn.execute(text('SELECT created_at FROM listings WHERE id = 21')).scalar_one() is not None
+        assert compare_metadata(MigrationContext.configure(conn, opts={
+            'compare_type': True, 'compare_server_default': True,
+        }), Base.metadata) == []
+
+    # Round-trip the additive timestamp change in a disposable database.
+    with database_engine.begin() as conn:
+        command.downgrade(migration_config(conn), '0001')
+    upgrade_database(database_engine)
+    with database_engine.connect() as conn:
+        assert conn.execute(text('SELECT content FROM messages WHERE id = 41')).scalar_one() == 'Keep this message'
+
+
+def test_incomplete_unversioned_schema_is_not_silently_adopted(database_engine):
+    with database_engine.begin() as conn:
+        conn.execute(text('CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(100), role VARCHAR(30))'))
+    with pytest.raises(RuntimeError, match='Incomplete unversioned schema'):
+        upgrade_database(database_engine)
+    assert 'listings' not in inspect(database_engine).get_table_names()
+
+
+def test_changed_unversioned_schema_is_not_silently_adopted(database_engine):
+    upgrade_database(database_engine, '0001')
+    with database_engine.begin() as conn:
+        conn.execute(text('DROP TABLE alembic_version'))
+        conn.execute(text('ALTER TABLE users ADD COLUMN unexpected INTEGER'))
+    with pytest.raises(RuntimeError, match='differs from Phase 1'):
+        upgrade_database(database_engine)
+    assert 'created_at' not in {column['name'] for column in inspect(database_engine).get_columns('listings')}
+
+
+def test_teammate_tables_are_preserved_and_excluded_from_autogeneration(database_engine):
+    with database_engine.begin() as conn:
+        conn.execute(text('CREATE TABLE teammate_records (id INTEGER PRIMARY KEY)'))
+        conn.execute(text('INSERT INTO teammate_records (id) VALUES (1)'))
+    upgrade_database(database_engine)
+    with database_engine.begin() as conn:
+        command.check(migration_config(conn))
+        assert conn.execute(text('SELECT id FROM teammate_records')).scalar_one() == 1
