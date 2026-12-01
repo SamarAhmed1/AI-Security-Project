@@ -40,21 +40,21 @@ def seller_listings(params: Annotated[SellerListingsQuery, Query()], user=Depend
 
 
 @router.post('/seller/listings', status_code=201, response_model=ListingOut, tags=['Seller'])
-def create_listing(body: ListingIn, user=Depends(access.seller), db: Session = D):
+def create_listing(body: ListingIn, user=Depends(access.seller_writer), db: Session = D):
     access.same_id(body.seller_id, user.id)
     body = body.model_copy(update={'seller_id': user.id})
     return marketplace.create_listing(db, body)
 
 
 @router.patch('/seller/listings/{listing_id}', response_model=ListingOut, tags=['Seller'])
-def edit_listing(listing_id: int, body: ListingPatch, user=Depends(access.seller), db: Session = D):
+def edit_listing(listing_id: int, body: ListingPatch, user=Depends(access.seller_writer), db: Session = D):
     """Update stock/content or archive a listing; changes increment its version."""
     access.listing(db, listing_id, user)
     return marketplace.edit_listing(db, listing_id, body)
 
 
 @router.put('/seller/listings/{listing_id}/rules', response_model=RulesOut, tags=['Seller'])
-def rules(listing_id: int, body: RulesIn, user=Depends(access.seller), db: Session = D):
+def rules(listing_id: int, body: RulesIn, user=Depends(access.seller_writer), db: Session = D):
     access.listing(db, listing_id, user)
     return marketplace.set_rules(db, listing_id, body)
 

@@ -1,9 +1,11 @@
 """Role and ownership checks for human-facing resources."""
-from fastapi import HTTPException
+from datetime import timedelta
 
-from ..models import Deal, Listing, Negotiation, Offer
+from fastapi import Depends, HTTPException
+
+from ..models import Deal, Listing, Negotiation, Offer, now
 from ..services.workflow import require
-from .authentication import roles
+from .authentication import roles, session, utc
 
 buyer = roles('buyer')
 seller = roles('seller')
@@ -11,6 +13,18 @@ admin = roles('admin')
 finance = roles('finance')
 participant = roles('buyer', 'seller')
 deal_reader = roles('buyer', 'seller', 'finance')
+
+
+def seller_writer(user=Depends(seller), entry=Depends(session)):
+    if entry.step_up_at is None or now() >= utc(entry.step_up_at) + timedelta(minutes=5):
+        raise HTTPException(403, 'Fresh seller MFA required. Verify via /auth/mfa/step-up.')
+    return user
+
+
+def agent_only(entry=Depends(session)):
+    # Deliberately no shared admin key or human-session fallback. Phase 4 will
+    # replace this dependency with scoped service credential verification.
+    raise HTTPException(403, 'Human sessions cannot invoke agent tools; agent authentication is not configured.')
 
 
 def same_id(supplied, actual):

@@ -233,8 +233,16 @@ class SessionOut(BaseModel):
     enrollment_required: bool
     csrf_token: str
     expires_at: datetime
+    idle_expires_at: datetime
+    step_up_expires_at: datetime | None
 
 
 class EnrollmentOut(BaseModel):
     secret: str
     provisioning_uri: str
+
+
+class SecurityNoticeOut(CreatedOut):
+    id: int
+    message: str
+    listing_id: int | None

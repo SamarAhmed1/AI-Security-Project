@@ -22,18 +22,19 @@ async def lifespan(app):
 
 app = FastAPI(
     title='Digital Bazaar - INSECURE LOCAL DEVELOPMENT ONLY',
-    version='0.3.0',
+    version='0.3.1',
     lifespan=lifespan,
     description=(
-        'Local synthetic-data backend with cookie sessions, TOTP MFA and human role/ownership checks. '
-        'Start with Authentication: login, enroll MFA on first use, then verify. '
+        'Local synthetic-data backend with cookie sessions and human role/ownership checks. '
+        'Buyers use password login. Sellers, admins and finance must enroll/verify TOTP MFA. '
+        'Seller listing/rule writes require fresh MFA (five minutes) via /auth/mfa/step-up. '
         'Use Authorize to set X-CSRF-Token from the current session for write requests. '
         'Agent, ingestion, payments and notifications are mocked. '
         'Start with Listings, then Negotiations. Amounts are integer cents '
         '(27000 means $270). Internal tools simulate future MCP requests.'
         ' List endpoints use limit (1-100) and offset, ordered by ascending ID.'
         ' Buyer/seller collections are restricted to the signed-in owner. '
-        'Internal tools require an MFA-verified admin for local simulation; agent credentials are phase 4.'
+        'Human sessions cannot invoke internal tools. They stay unavailable until phase 4 agent credentials.'
     ),
     swagger_ui_parameters={'defaultModelsExpandDepth': -1},
 )

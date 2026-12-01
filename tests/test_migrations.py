@@ -31,7 +31,7 @@ def test_adopt_phase1_preserves_existing_data(database_engine):
         for table in tables:
             selection = ', '.join(columns[table])
             assert conn.execute(text(f'SELECT {selection} FROM {table} ORDER BY 1')).all() == before[table]
-        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '0003'
+        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '0004'
         assert conn.execute(text('SELECT created_at FROM listings WHERE id = 21')).scalar_one() is not None
         assert compare_metadata(MigrationContext.configure(conn, opts={
             'compare_type': True, 'compare_server_default': True,
@@ -71,3 +71,14 @@ def test_teammate_tables_are_preserved_and_excluded_from_autogeneration(database
     with database_engine.begin() as conn:
         command.check(migration_config(conn))
         assert conn.execute(text('SELECT id FROM teammate_records')).scalar_one() == 1
+
+
+def test_auth_policy_upgrade_revokes_old_sessions_but_preserves_credentials(database_engine):
+    upgrade_database(database_engine, '0003')
+    with database_engine.begin() as conn:
+        conn.execute(text("INSERT INTO users (id,name,role,username,password_hash,totp_secret,totp_last_counter) VALUES (1,'Existing','seller','existing','keep-password-hash','keep-encrypted-factor',12)"))
+        conn.execute(text("INSERT INTO auth_sessions (token_hash,user_id,csrf_token,expires_at,mfa_verified,mfa_failures) VALUES ('old',1,'old-csrf',CURRENT_TIMESTAMP,true,0)"))
+    upgrade_database(database_engine)
+    with database_engine.connect() as conn:
+        assert conn.execute(text('SELECT COUNT(*) FROM auth_sessions')).scalar_one() == 0
+        assert conn.execute(text('SELECT username,password_hash,totp_secret,totp_last_counter FROM users WHERE id=1')).one() == ('existing', 'keep-password-hash', 'keep-encrypted-factor', 12)

@@ -2,7 +2,7 @@
 from sqlalchemy import or_
 
 from ..integrations import ports
-from ..models import Listing, SellerRule, User
+from ..models import Listing, SellerRule, SecurityNotice, User
 from .workflow import call_integration, record, require, rows, save
 
 
@@ -24,6 +24,7 @@ def create_listing(db, body):
     db.add(listing)
     db.flush()
     record(db, 'listing_created', listing_id=listing.id, version=listing.version)
+    db.add(SecurityNotice(user_id=listing.seller_id, listing_id=listing.id, message='A listing was created in your seller account.'))
     listing = save(db, listing)
     call_integration(ports.ingestion.listing_changed, listing.id, listing.version)
     return listing
@@ -37,6 +38,7 @@ def edit_listing(db, listing_id, body):
         listing.status = 'active' if listing.stock > 0 else 'sold'
     listing.version += 1
     record(db, 'listing_changed', listing_id=listing.id, version=listing.version)
+    db.add(SecurityNotice(user_id=listing.seller_id, listing_id=listing.id, message='Your listing details were changed.'))
     listing = save(db, listing)
     call_integration(ports.ingestion.listing_changed, listing.id, listing.version)
     return listing
@@ -52,4 +54,6 @@ def set_rules(db, listing_id, body):
             setattr(rules, key, value)
         rules.version += 1
     record(db, 'rules_changed', listing_id=listing_id)
+    db.add(SecurityNotice(user_id=require(db, Listing, listing_id).seller_id, listing_id=listing_id,
+                          message='Your private reserve or negotiation rules were changed.'))
     return save(db, rules)

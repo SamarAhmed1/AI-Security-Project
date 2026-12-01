@@ -12,14 +12,14 @@ from app.security import authentication as auth
 PASSWORD = 'TestPassword-OnlyForTests!42'
 
 
-def login(client, username='buyer'):
+def login(client, username='seller'):
     result = client.post('/api/v1/auth/login', json={'username': username, 'password': PASSWORD})
     assert result.status_code == 200
     client.headers['X-CSRF-Token'] = result.json()['csrf_token']
     return result
 
 
-def enroll(client, username='buyer'):
+def enroll(client, username='seller'):
     login(client, username)
     enrollment = client.post('/api/v1/auth/mfa/enroll')
     assert enrollment.status_code == 200
@@ -35,7 +35,7 @@ def authenticated(client, engine, uid):
     token, csrf = secrets.token_urlsafe(32), secrets.token_hex(32)
     with Session(engine) as db:
         db.add(AuthSession(token_hash=auth.digest(token), user_id=uid, csrf_token=csrf,
-                           mfa_verified=True, expires_at=now() + timedelta(hours=1)))
+                           mfa_verified=True, step_up_at=now(), expires_at=now() + timedelta(hours=1)))
         db.commit()
     client.cookies.clear()
     client.cookies.set(auth.COOKIE, token)
@@ -50,7 +50,7 @@ def test_real_login_mfa_rotation_and_logout(raw_client, database_engine):
     assert 'SameSite=strict' in first.headers['set-cookie']
     assert 'no-store' in first.headers['cache-control']
     assert first.json()['mfa_required'] is True
-    assert raw_client.get('/api/v1/negotiations').status_code == 403
+    assert raw_client.get('/api/v1/seller/listings?seller_id=2').status_code == 403
     enrollment = raw_client.post('/api/v1/auth/mfa/enroll').json()
     assert enrollment['secret'] not in str(first.json())
     result = raw_client.post('/api/v1/auth/mfa/verify', json={'code': pyotp.TOTP(enrollment['secret']).now()})
@@ -60,12 +60,12 @@ def test_real_login_mfa_rotation_and_logout(raw_client, database_engine):
     new_cookie = raw_client.cookies.get(auth.COOKIE)
     assert new_cookie != cookie
     raw_client.headers['X-CSRF-Token'] = result.json()['csrf_token']
-    assert raw_client.post('/api/v1/negotiations', json={'listing_id': 1}).json()['buyer_id'] == 1
+    assert raw_client.get('/api/v1/seller/listings?seller_id=2').status_code == 200
     with Session(database_engine) as db:
         assert db.get(AuthSession, auth.digest(cookie)) is None
         entry = db.get(AuthSession, auth.digest(new_cookie))
         assert new_cookie not in entry.token_hash
-        user = db.get(User, 1)
+        user = db.get(User, 2)
         assert user.password_hash.startswith('$argon2id$')
         assert enrollment['secret'] not in user.totp_secret
     assert raw_client.post('/api/v1/auth/logout').status_code == 204
@@ -139,14 +139,14 @@ def test_mfa_code_replay_is_rejected(raw_client):
     _, secret = enroll(raw_client)
     login(raw_client)
     assert raw_client.post('/api/v1/auth/mfa/verify', json={'code': pyotp.TOTP(secret).now()}).status_code == 401
-    assert raw_client.get('/api/v1/negotiations').status_code == 403
+    assert raw_client.get('/api/v1/seller/listings?seller_id=2').status_code == 403
 
 
 def test_password_change_revokes_all_sessions(raw_client, database_engine):
     enroll(raw_client)
     second_token = secrets.token_urlsafe(32)
     with Session(database_engine) as db:
-        db.add(AuthSession(token_hash=auth.digest(second_token), user_id=1, csrf_token=secrets.token_hex(32),
+        db.add(AuthSession(token_hash=auth.digest(second_token), user_id=2, csrf_token=secrets.token_hex(32),
                            expires_at=now() + timedelta(hours=1), mfa_verified=True))
         db.commit()
     response = raw_client.post('/api/v1/auth/password', json={
@@ -154,9 +154,9 @@ def test_password_change_revokes_all_sessions(raw_client, database_engine):
     })
     assert response.status_code == 204
     with Session(database_engine) as db:
-        assert db.scalars(select(AuthSession).where(AuthSession.user_id == 1)).all() == []
-    assert raw_client.post('/api/v1/auth/login', json={'username': 'buyer', 'password': PASSWORD}).status_code == 401
-    assert raw_client.post('/api/v1/auth/login', json={'username': 'buyer', 'password': 'A-New-Long-Test-Password!42'}).status_code == 200
+        assert db.scalars(select(AuthSession).where(AuthSession.user_id == 2)).all() == []
+    assert raw_client.post('/api/v1/auth/login', json={'username': 'seller', 'password': PASSWORD}).status_code == 401
+    assert raw_client.post('/api/v1/auth/login', json={'username': 'seller', 'password': 'A-New-Long-Test-Password!42'}).status_code == 200
 
 
 @pytest.mark.parametrize('path,method,payload', [
@@ -190,8 +190,10 @@ def test_buyer_cannot_impersonate_or_access_other_buyer(raw_client, database_eng
     authenticated(raw_client, database_engine, 1)
     assert raw_client.post('/api/v1/negotiations', json={'buyer_id': 5, 'listing_id': 1}).status_code == 403
     nid = raw_client.post('/api/v1/negotiations', json={'listing_id': 1}).json()['id']
-    authenticated(raw_client, database_engine, 3)
-    oid = raw_client.post(f'/api/v1/internal/negotiations/{nid}/tools/make_offer', json={'price_cents': 27000}).json()['id']
+    from app.services.workflow import create_offer
+    from app.schemas import OfferIn
+    with Session(database_engine) as db:
+        oid = create_offer(db, nid, OfferIn(price_cents=27000)).id
     authenticated(raw_client, database_engine, 5)
     assert raw_client.get('/api/v1/negotiations').json() == []
     assert raw_client.get('/api/v1/negotiations?buyer_id=1').status_code == 403
@@ -254,3 +256,147 @@ def test_auth_validation_does_not_echo_passwords(raw_client):
 def test_enrolled_factor_cannot_be_replaced(raw_client):
     enroll(raw_client)
     assert raw_client.post('/api/v1/auth/mfa/enroll').status_code == 409
+
+
+def test_buyer_login_requires_no_mfa(raw_client):
+    response = login(raw_client, 'buyer')
+    assert response.json()['mfa_required'] is False
+    assert response.json()['enrollment_required'] is False
+    assert raw_client.post('/api/v1/negotiations', json={'listing_id': 1}).status_code == 201
+    assert raw_client.post('/api/v1/auth/mfa/enroll').status_code == 403
+
+
+def test_idle_expiry_and_read_activity(raw_client, database_engine):
+    login(raw_client, 'buyer')
+    token = raw_client.cookies.get(auth.COOKIE)
+    with Session(database_engine) as db:
+        entry = db.get(AuthSession, auth.digest(token))
+        entry.last_seen_at = now() - timedelta(minutes=20)
+        db.commit()
+    assert raw_client.get('/api/v1/auth/me').status_code == 200
+    with Session(database_engine) as db:
+        entry = db.get(AuthSession, auth.digest(token))
+        assert auth.utc(entry.last_seen_at) > now() - timedelta(seconds=10)
+        entry.last_seen_at = now() - timedelta(minutes=30)
+        db.commit()
+    assert raw_client.get('/api/v1/auth/me').status_code == 401
+
+
+def test_absolute_expiry_cannot_be_extended_by_activity(raw_client, database_engine):
+    login(raw_client, 'buyer')
+    with Session(database_engine) as db:
+        entry = db.get(AuthSession, auth.digest(raw_client.cookies.get(auth.COOKIE)))
+        entry.created_at = now() - timedelta(hours=12)
+        entry.last_seen_at = now()
+        entry.expires_at = now() + timedelta(hours=1)
+        db.commit()
+    assert raw_client.get('/api/v1/auth/me').status_code == 401
+
+
+def test_periodic_rotation_revokes_old_cookie_without_extending_lifetime(raw_client, database_engine):
+    original = login(raw_client, 'buyer').json()
+    old_cookie = raw_client.cookies.get(auth.COOKIE)
+    with Session(database_engine) as db:
+        db.get(AuthSession, auth.digest(old_cookie)).rotated_at = now() - timedelta(minutes=15)
+        db.commit()
+    response = raw_client.get('/api/v1/auth/me')
+    assert response.status_code == 200
+    assert response.json()['expires_at'] == original['expires_at']
+    assert response.json()['csrf_token'] == original['csrf_token']
+    assert raw_client.cookies.get(auth.COOKIE) != old_cookie
+    raw_client.cookies.clear()
+    raw_client.cookies.set(auth.COOKIE, old_cookie)
+    assert raw_client.get('/api/v1/auth/me').status_code == 401
+
+
+def test_seller_step_up_expires_and_can_be_renewed(raw_client, database_engine, monkeypatch):
+    _, secret = enroll(raw_client)
+    assert raw_client.put('/api/v1/seller/listings/1/rules', json={
+        'reserve_cents': 25000, 'max_discount_percent': 10,
+    }).status_code == 200
+    token = raw_client.cookies.get(auth.COOKIE)
+    with Session(database_engine) as db:
+        db.get(AuthSession, auth.digest(token)).step_up_at = now() - timedelta(minutes=5)
+        db.commit()
+    denied = raw_client.put('/api/v1/seller/listings/1/rules', json={
+        'reserve_cents': 26000, 'max_discount_percent': 10,
+    })
+    assert denied.status_code == 403
+    assert raw_client.get('/api/v1/seller/listings/1/rules').json()['reserve_cents'] == 25000
+    clock = now() + timedelta(seconds=31)
+    monkeypatch.setattr(auth, 'now', lambda: clock)
+    response = raw_client.post('/api/v1/auth/mfa/step-up', json={'code': pyotp.TOTP(secret).at(clock)})
+    assert response.status_code == 200
+    assert response.json()['step_up_expires_at'] is not None
+    assert raw_client.put('/api/v1/seller/listings/1/rules', json={
+        'reserve_cents': 26000, 'max_discount_percent': 10,
+    }).status_code == 200
+    notices = raw_client.get('/api/v1/auth/notices').json()
+    assert len(notices) == 2
+    assert all('reserve' in notice['message'] for notice in notices)
+    authenticated(raw_client, database_engine, 1)
+    assert raw_client.get('/api/v1/auth/notices').json() == []
+
+
+def test_missing_step_up_does_not_allow_listing_write(raw_client, database_engine):
+    token = authenticated(raw_client, database_engine, 2)
+    with Session(database_engine) as db:
+        db.get(AuthSession, auth.digest(token)).step_up_at = None
+        db.commit()
+    assert raw_client.patch('/api/v1/seller/listings/1', json={'price_cents': 1}).status_code == 403
+    assert raw_client.post('/api/v1/seller/listings', json={
+        'title': 'Test', 'description': '', 'price_cents': 100,
+    }).status_code == 403
+
+
+def test_per_ip_limit_spans_usernames_and_ignores_forwarded_header(raw_client):
+    for number in range(20):
+        response = raw_client.post('/api/v1/auth/login', json={
+            'username': f'unknown-{number}', 'password': 'wrong',
+        }, headers={'X-Forwarded-For': f'192.0.2.{number + 1}'})
+        assert response.status_code == 401
+    assert raw_client.post('/api/v1/auth/login', json={
+        'username': 'buyer', 'password': PASSWORD,
+    }).status_code == 429
+
+
+def test_breached_password_is_rejected_without_changing_existing_password(raw_client):
+    login(raw_client, 'buyer')
+    response = raw_client.post('/api/v1/auth/password', json={
+        'current_password': PASSWORD, 'new_password': 'password123456',
+    })
+    assert response.status_code == 422
+    assert 'blocklist' in response.json()['detail']
+    assert raw_client.get('/api/v1/auth/me').status_code == 200
+
+
+def test_missing_breach_corpus_fails_closed(raw_client, monkeypatch):
+    login(raw_client, 'buyer')
+    monkeypatch.setenv('BREACHED_PASSWORDS_FILE', '/missing/breach-corpus.sha1')
+    assert raw_client.post('/api/v1/auth/password', json={
+        'current_password': PASSWORD, 'new_password': 'New-Unique-Password!42',
+    }).status_code == 503
+
+
+@pytest.mark.parametrize('uid', [1, 2, 3, 4, 5])
+def test_no_human_can_invoke_agent_tools(raw_client, database_engine, uid):
+    authenticated(raw_client, database_engine, uid)
+    for path, payload in [
+        ('/internal/negotiations/1/tools/make_offer', {'price_cents': 27000}),
+        ('/internal/offers/1/tools/accept_deal', None),
+    ]:
+        kwargs = {'json': payload} if payload else {}
+        assert raw_client.post('/api/v1' + path, **kwargs).status_code == 403
+
+
+def test_auth_attempt_window_resets_after_inactivity(raw_client, database_engine):
+    from app.models import LoginThrottle
+    raw_client.post('/api/v1/auth/login', json={'username': 'buyer', 'password': 'wrong'})
+    with Session(database_engine) as db:
+        throttle = db.get(LoginThrottle, auth.digest('password:buyer'))
+        throttle.failures = 4
+        throttle.window_started_at = now() - timedelta(minutes=16)
+        db.commit()
+    assert raw_client.post('/api/v1/auth/login', json={'username': 'buyer', 'password': 'wrong'}).status_code == 401
+    with Session(database_engine) as db:
+        assert db.get(LoginThrottle, auth.digest('password:buyer')).failures == 1

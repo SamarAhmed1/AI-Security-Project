@@ -71,5 +71,5 @@ def cancel(nid: int, user=Depends(access.buyer), db: Session = D):
 
 @router.post('/internal/negotiations/{nid}/tools/escalate_to_seller',
              response_model=NegotiationOut, tags=['Internal tools (mock)'])
-def escalate(nid: int, body: EscalationIn, user=Depends(access.admin), db: Session = D):
+def escalate(nid: int, body: EscalationIn, user=Depends(access.agent_only), db: Session = D):
     return workflow.escalate(db, nid, body)

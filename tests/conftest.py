@@ -91,7 +91,7 @@ def client(raw_client, database_engine):
         for uid in (1, 2, 3, 4, 5):
             token, csrf = secrets.token_urlsafe(32), secrets.token_hex(32)
             db.add(AuthSession(token_hash=digest(token), user_id=uid, csrf_token=csrf,
-                               mfa_verified=True, expires_at=now() + timedelta(hours=1)))
+                               mfa_verified=True, step_up_at=now(), expires_at=now() + timedelta(hours=1)))
             cookies[uid] = (token, csrf)
         db.commit()
 
@@ -137,4 +137,9 @@ def client(raw_client, database_engine):
         def put(self, url, **kwargs): return self.request('PUT', url, **kwargs)
         def patch(self, url, **kwargs): return self.request('PATCH', url, **kwargs)
 
-    return WorkflowClient()
+    from app.security.authorization import agent_only
+    main.app.dependency_overrides[agent_only] = lambda: object()
+    try:
+        yield WorkflowClient()
+    finally:
+        main.app.dependency_overrides.pop(agent_only, None)

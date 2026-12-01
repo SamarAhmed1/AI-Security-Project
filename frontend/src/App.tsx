@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { authCall, currentSession, getHealth, getListings, type HumanSession, type Listing } from './api'
+import { AuthRequestError, authCall, currentSession, getHealth, getListings, getNotices, type HumanSession, type Listing, type SecurityNotice } from './api'
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
@@ -38,6 +38,22 @@ function AccountPanel() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [ready, setReady] = useState(false)
+  const [notices, setNotices] = useState<SecurityNotice[]>([])
+  const [noticeRefresh, setNoticeRefresh] = useState(0)
+  const [noticeError, setNoticeError] = useState(false)
+  const accountId = session?.user.id
+  const mfaRequired = session?.mfa_required
+  useEffect(() => {
+    const controller = new AbortController()
+    setNotices([])
+    setNoticeError(false)
+    if (accountId && !mfaRequired) {
+      getNotices(controller.signal).then(value => {
+        if (!controller.signal.aborted) setNotices(value)
+      }).catch(() => { if (!controller.signal.aborted) setNoticeError(true) })
+    }
+    return () => controller.abort()
+  }, [accountId, mfaRequired, noticeRefresh])
   useEffect(() => {
     const controller = new AbortController()
     currentSession(controller.signal).then(value => {
@@ -52,6 +68,11 @@ function AccountPanel() {
     setError(''); setBusy(true)
     try { await action() } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Please try again.')
+      if (cause instanceof AuthRequestError && cause.status === 401) {
+        const current = await currentSession(new AbortController().signal).catch(() => null)
+        setSession(current)
+        if (!current) { setSecret(''); setCode('') }
+      }
     } finally { setBusy(false) }
   }
 
@@ -81,7 +102,24 @@ function AccountPanel() {
           <label>Authenticator code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={event => setCode(event.target.value)} /></label>
           <button disabled={busy}>Verify</button>
         </form>
-      </div> : <p>You are signed in as <strong>{session.user.username}</strong> with the <strong>{session.user.role}</strong> role. Role dashboards come in a later phase.</p>}
+      </div> : <>
+        <p>You are signed in as <strong>{session.user.username}</strong> with the <strong>{session.user.role}</strong> role. Role dashboards come in a later phase.</p>
+        {session.user.role === 'seller' && <div>
+          <p>Before changing listings, reserves or rules, your authenticator verification must be less than five minutes old.</p>
+          <form onSubmit={event => { event.preventDefault(); void act(async () => {
+            setSession(await authCall<HumanSession>('mfa/step-up', { code }, session.csrf_token))
+            setCode('')
+          }) }}>
+            <label>Fresh authenticator code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={event => setCode(event.target.value)} /></label>
+            <button disabled={busy}>Verify sensitive changes</button>
+          </form>
+          {session.step_up_expires_at && <p>Verification valid until {new Date(session.step_up_expires_at).toLocaleTimeString()}.</p>}
+        </div>}
+        <h3>Security notices</h3>
+        <button onClick={() => setNoticeRefresh(value => value + 1)}>Refresh notices</button>
+        {noticeError ? <p role="alert">Could not load notices. Refresh or sign in again if your session expired.</p> : notices.length === 0 ? <p>No recent account changes.</p> :
+          <ul>{notices.map(notice => <li key={notice.id}>{notice.message} {notice.listing_id ? `(Listing ${notice.listing_id})` : ''} <small>{new Date(notice.created_at).toLocaleString()}</small></li>)}</ul>}
+      </>}
     {session && <button disabled={busy} onClick={() => void act(async () => {
       await authCall<void>('logout', undefined, session.csrf_token)
       setSession(null); setSecret(''); setCode('')

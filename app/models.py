@@ -35,6 +35,18 @@ class AuthSession(Base):
     mfa_verified: Mapped[bool] = mapped_column(default=False)
     pending_totp_secret: Mapped[str | None] = mapped_column(Text)
     mfa_failures: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, server_default=func.current_timestamp())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, server_default=func.current_timestamp())
+    rotated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, server_default=func.current_timestamp())
+    step_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SecurityNotice(CreatedRecord, Base):
+    __tablename__ = 'security_notices'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    message: Mapped[str] = mapped_column(String(250))
+    listing_id: Mapped[int | None] = mapped_column(ForeignKey('listings.id'))
 
 
 class LoginThrottle(Base):
@@ -42,6 +54,7 @@ class LoginThrottle(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     failures: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, server_default=func.current_timestamp())
 
 
 class Listing(CreatedRecord, Base):

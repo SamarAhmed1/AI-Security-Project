@@ -1,4 +1,4 @@
-"""Offer/deal HTTP endpoints; tools use admin simulation until phase 4 service identity."""
+"""Offer/deal endpoints; agent tools reject humans pending phase 4 service identity."""
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -22,26 +22,26 @@ def offer(oid: int, user=Depends(access.participant), db: Session = D):
 
 @router.post('/internal/negotiations/{nid}/tools/make_offer',
              response_model=OfferOut, tags=['Internal tools (mock)'])
-def make_offer(nid: int, body: OfferIn, user=Depends(access.admin), db: Session = D):
+def make_offer(nid: int, body: OfferIn, user=Depends(access.agent_only), db: Session = D):
     """Create the current offer; any earlier open offer becomes superseded."""
     return workflow.create_offer(db, nid, body)
 
 
 @router.post('/internal/negotiations/{nid}/tools/create_bundle',
              response_model=OfferOut, tags=['Internal tools (mock)'])
-def bundle(nid: int, body: OfferIn, user=Depends(access.admin), db: Session = D):
+def bundle(nid: int, body: OfferIn, user=Depends(access.agent_only), db: Session = D):
     return workflow.create_offer(db, nid, body, bundle=True)
 
 
 @router.post('/internal/offers/{oid}/tools/set_shipping_terms',
              response_model=OfferOut, tags=['Internal tools (mock)'])
-def shipping(oid: int, body: ShippingIn, user=Depends(access.admin), db: Session = D):
+def shipping(oid: int, body: ShippingIn, user=Depends(access.agent_only), db: Session = D):
     return workflow.set_shipping(db, oid, body)
 
 
 @router.post('/internal/offers/{oid}/tools/create_price_hold',
              response_model=HoldOut, tags=['Internal tools (mock)'])
-def hold(oid: int, user=Depends(access.admin), db: Session = D):
+def hold(oid: int, user=Depends(access.agent_only), db: Session = D):
     """Record a 15-minute development hold. Inventory reservation is deferred."""
     return workflow.create_hold(db, oid)
 
@@ -67,7 +67,7 @@ def confirm(oid: int, user=Depends(access.buyer), db: Session = D):
 
 @router.post('/internal/offers/{oid}/tools/accept_deal',
              response_model=DealOut, tags=['Internal tools (mock)'])
-def accept(oid: int, user=Depends(access.admin), db: Session = D):
+def accept(oid: int, user=Depends(access.agent_only), db: Session = D):
     return workflow.accept_deal(db, oid)
 
 

@@ -29,7 +29,7 @@ try {
 
 Write-Host "Digital Bazaar API: http://127.0.0.1:$Port/docs"
 Write-Host 'Press Ctrl+C to stop. Local development with synthetic data only.'
-$serverArgs = @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', "$Port")
+$serverArgs = @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', "$Port", '--no-proxy-headers')
 if ($Reload) { $serverArgs += '--reload' }
 & .\.venv\Scripts\python.exe @serverArgs
 exit $LASTEXITCODE
