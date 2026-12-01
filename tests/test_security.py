@@ -190,6 +190,7 @@ def test_buyer_cannot_impersonate_or_access_other_buyer(raw_client, database_eng
     authenticated(raw_client, database_engine, 1)
     assert raw_client.post('/api/v1/negotiations', json={'buyer_id': 5, 'listing_id': 1}).status_code == 403
     nid = raw_client.post('/api/v1/negotiations', json={'listing_id': 1}).json()['id']
+    raw_client.post(f'/api/v1/negotiations/{nid}/begin')
     from app.services.workflow import create_offer
     from app.schemas import OfferIn
     with Session(database_engine) as db:

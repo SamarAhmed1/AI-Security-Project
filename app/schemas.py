@@ -13,13 +13,17 @@ NegotiationState = Literal[
     'payment_pending', 'completed', 'escalated', 'cancelled',
 ]
 OfferStatus = Literal['open', 'confirmed', 'accepted', 'rejected', 'superseded', 'cancelled']
-DealStatus = Literal['finance_pending', 'ready_for_payment', 'completed', 'rejected']
+DealStatus = Literal['finance_pending', 'ready_for_acceptance', 'ready_for_payment', 'completed', 'rejected', 'refunded']
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
-MessageText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+MessageText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
 class InputModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
+
+
+class EmptyToolIn(InputModel):
+    """Tools with path-only arguments accept no body fields."""
 
 
 class PageParams(InputModel):
@@ -82,8 +86,8 @@ class MessageIn(InputModel):
 
 
 class OfferIn(InputModel):
-    price_cents: int = Field(gt=0)
-    listing_ids: list[PositiveInt] | None = Field(default=None, min_length=1)
+    price_cents: int = Field(gt=0,le=2147483647,strict=True)
+    listing_ids: list[Annotated[int,Field(gt=0,strict=True)]] | None = Field(default=None, min_length=1,max_length=10)
 
 
 class ShippingIn(InputModel):
@@ -91,7 +95,7 @@ class ShippingIn(InputModel):
 
 
 class EscalationIn(InputModel):
-    issue: str = Field(default='manual_review', min_length=1, max_length=250)
+    issue: Literal['manual_review','condition_question','outside_rules','suspected_abuse'] = 'manual_review'
 
 
 class ApprovalIn(InputModel):
@@ -100,11 +104,20 @@ class ApprovalIn(InputModel):
 
 class PauseIn(InputModel):
     paused: bool
+    scope: Literal['global','seller','negotiation','retrieval'] = 'global'
+    target_id: PositiveInt | None = None
+
+    @model_validator(mode='after')
+    def validate_target(self):
+        if (self.scope in ('seller','negotiation')) != (self.target_id is not None):
+            raise ValueError('A target ID is required only for seller/negotiation scope.')
+        return self
 
 
 class ListingPatch(InputModel):
     title: Title | None = None
     description: str | None = Field(default=None, max_length=10000)
+    faq: str | None = Field(default=None, max_length=2000)
     price_cents: int | None = Field(default=None, gt=0)
     stock: int | None = Field(default=None, ge=0)
     status: Literal['active', 'archived'] | None = None
@@ -147,6 +160,7 @@ class ListingOut(CreatedOut):
     stock: int
     version: int
     status: ListingStatus
+    faq: str
 
 
 class RulesOut(RulesIn, RecordOut):
@@ -177,12 +191,14 @@ class OfferOut(CreatedOut):
     shipping: Literal['standard', 'free']
     status: OfferStatus
     listing_versions: dict[str, int]
+    rule_versions: dict[str, int]
 
 
 class HoldOut(RecordOut):
     id: int
     offer_id: int
     expires_at: datetime
+    status: str
 
     @computed_field
     @property
@@ -196,17 +212,24 @@ class DealOut(CreatedOut):
     price_cents: int
     status: DealStatus
     payment_status: str
+    terms: dict
+    finance_required: bool
+    finance_approved_by: int | None
 
 
 class EventOut(CreatedOut):
     id: int
     kind: str
     details: dict
+    previous_hash: str
+    entry_hash: str
 
 
 class SettingsOut(RecordOut):
     id: int
     agent_paused: bool
+    retrieval_paused: bool
+    scopes: list[dict] = Field(default_factory=list)
 
 
 class LoginIn(InputModel):
@@ -246,3 +269,35 @@ class SecurityNoticeOut(CreatedOut):
     id: int
     message: str
     listing_id: int | None
+
+
+class ProposalIn(InputModel):
+    description: str | None = Field(default=None,max_length=2000)
+    faq: str | None = Field(default=None,max_length=2000)
+
+    @model_validator(mode='after')
+    def require_proposal(self):
+        if not self.model_fields_set or any(getattr(self,key) is None for key in self.model_fields_set):
+            raise ValueError('Propose a description or FAQ change.')
+        return self
+
+
+class ProposalOut(CreatedOut):
+    id: int
+    negotiation_id: int
+    listing_id: int
+    listing_version: int
+    changes: dict
+    status: str
+
+
+class RefundIn(InputModel):
+    reason: Literal['cancelled_order','item_not_received','item_not_as_described']
+
+
+class RefundOut(CreatedOut):
+    id: int
+    deal_id: int
+    reason: str
+    status: str
+    approved_by: int | None

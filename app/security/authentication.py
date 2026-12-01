@@ -113,12 +113,17 @@ def session(request: Request, response: Response, csrf: str | None = Security(cs
     return entry
 
 
-def verified_user(entry=Depends(session), db=Depends(db_session)):
+def verified_user(request: Request, entry=Depends(session), db=Depends(db_session)):
     user = db.get(User, entry.user_id)
     if user is None:
         raise HTTPException(401, 'Sign in required')
     if user.role in MFA_ROLES and not entry.mfa_verified:
         raise HTTPException(403, 'Complete MFA verification first')
+    actor = {'kind':'human','id':user.id,'role':user.role,'session_ref':entry.token_hash,
+             'step_up_at':utc(entry.step_up_at).isoformat() if entry.step_up_at else None}
+    db.info['actor'] = actor
+    db.info['client_ip'] = request.client.host if request.client else 'unknown'
+    request.state.audit_actor = actor
     return user
 
 

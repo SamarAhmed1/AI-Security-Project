@@ -1,14 +1,12 @@
-# Digital Bazaar — Phase 3 Human Security
+﻿# Digital Bazaar — phases 1–5
 
-FastAPI backend with separated routes and business services, React/TypeScript frontend foundation, PostgreSQL, versioned migrations, mock integrations and workflow tests. API version: `0.3.1`.
+FastAPI/PostgreSQL backend, React/TypeScript frontend foundation, versioned migrations and simulated integrations. API version: **0.5.0**. Phases 1–5 cover local setup, backend workflows, human authentication, scoped agent access and business transaction controls. Role dashboards are phase 6, teammates' live integrations phase 7, and deployment/CI phase 8.
 
-**LOCAL DEVELOPMENT ONLY.** Human authentication, role-specific MFA, fresh seller verification, session expiry/rotation, CSRF, role checks and ownership checks are implemented. Agent credentials, deterministic pricing controls, concurrency protection and kill-switch enforcement remain pending. Use synthetic data on 127.0.0.1 only; money and notifications remain simulated. This is not the finished Milestone 2 submission.
+**Local development with synthetic data only.** Agent replies, escrow, refunds, ingestion and outbound notifications are simulated. Backend tests do not establish security of a future model, MCP host or deployed environment.
 
-## Run (Windows PowerShell)
+## Run on Windows
 
-Use Python 3.11 or newer (this setup was verified with Python 3.13.2). Open a terminal in `digital-bazaar-backend`.
-
-Prerequisites: Python, Node.js 22.12+ and PostgreSQL (verified with 18.4). PostgreSQL's `bin` directory should be on PATH; the database helper also checks the default Windows installation directory.
+Prerequisites: Python 3.11+ (verified with 3.13.2), Node.js 22.12+ (verified with 22.14.0), PostgreSQL (verified with 18.4). Run from the repository root:
 
 ```powershell
 .\scripts\setup.ps1
@@ -16,154 +14,117 @@ Prerequisites: Python, Node.js 22.12+ and PostgreSQL (verified with 18.4). Postg
 .\scripts\start.ps1 -Port 8002 -Reload
 ```
 
-The convenience scripts target Windows PowerShell. For macOS/Linux, create `.venv` with `python3 -m venv .venv`, install `requirements.txt`, configure a local PostgreSQL connection in `.env`, and run `.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8002 --no-proxy-headers`. Run `npm ci` and `npm run dev` inside `frontend` in a second terminal.
+In a second terminal at the same root:
 
-Use Node.js 22.12+ (verified with 22.14.0) for the React frontend. The setup command installs both Python and frontend dependencies. In a second terminal, run `.\scripts\frontend.ps1`, then open http://127.0.0.1:5173 for the product collection. The page loads real API data and handles loading, errors and empty results. The frontend supports password sign-in, authenticator enrollment/verification and sign-out. Negotiation screens and role dashboards are later work.
-
-Visit http://127.0.0.1:8002/docs for Swagger, or /health. Press Ctrl+C in each server terminal to stop it. Port 8002 avoids older servers that may still use SQLite on 8000/8001. The frontend forwards `/api` and `/health` to port 8002 through Vite's development proxy. For another API port, copy `frontend/.env.example` to `frontend/.env.local`, edit `BACKEND_URL`, and restart Vite. No database credentials belong in the frontend. No virtual environment activation is needed.
-
-The database is seeded on first launch and existing activity is preserved on restart. `postgres.ps1 setup` creates an isolated PostgreSQL cluster in ignored `.local/postgres/`, bound to `127.0.0.1:55432`, with a generated admin credential and a separate non-superuser `bazaar_app` login owning database `digital_bazaar`. It does not modify the existing Windows PostgreSQL service. Local credentials are stored in ignored files; the API automatically reads the generated root `.env`. Shell variables take precedence. The setup command preserves an existing `.env` and reports a configuration mismatch instead of overwriting it.
-
-On subsequent days, use `.\scripts\postgres.ps1 start` before launching the API; use `status` to check it, or `stop` after stopping the API. This project cluster is not registered as an auto-start Windows service. The API applies Alembic migrations before seeding. Existing SQLite `bazaar.db` is preserved and its records are not copied to PostgreSQL. Without `.env` or `DATABASE_URL`, the backend falls back to project-root SQLite, which uses the same migration history.
-
-## Repository contents
-
-```text
-app/          Backend API, models, schemas and mock integrations
-frontend/     React application and npm dependency lockfile
-scripts/      Environment, database, server and test commands
-tests/        Backend functionality and database integration tests
-migrations/   Versioned schema changes and Alembic environment
+```powershell
+.\scripts\frontend.ps1
 ```
 
-Track these folders and the root configuration/documentation files, including both `.env.example` files and `frontend/package-lock.json`. Generated dependencies (`.venv`, `node_modules`), local database state (`.local`, `*.db`), credentials (`.env`), caches and builds (`dist`) are ignored. Keep these local files on your computer; they are recreated by setup commands and must not be included in commits or source archives.
+Open http://127.0.0.1:5173 for listings and account sign-in, or http://127.0.0.1:8002/docs for API testing. Stop servers with Ctrl+C in their terminals. The scripts detect existing Digital Bazaar instances. Negotiation screens and role dashboards remain phase 6.
 
-## Current setup scope
+On later starts, run `.\scripts\postgres.ps1 start` before starting the API. The database helper also accepts `status` and `stop`. It creates an isolated cluster in ignored `.local/postgres/`, listening on `127.0.0.1:55432`, with generated credentials and a separate non-superuser database owner (`bazaar_app`); it preserves existing `.env` and does not modify the Windows PostgreSQL service.
 
-The backend setup milestone is complete: repeatable environment setup, local startup, synthetic seed data, mock integration boundaries, typed API response contracts and isolated workflow tests. Swagger groups endpoints by purpose and shows response objects; “Example Value” is documentation, while “Server response → Response body” contains an executed request's result.
+The API loads root `.env`; shell variables take precedence. Without `DATABASE_URL`, it falls back to root SQLite `bazaar.db`. SQLite records are not automatically copied to PostgreSQL. Startup applies Alembic migrations and seeds missing synthetic data. Migration 0005 preserves existing accounts, password hashes, MFA enrollment and business records. Historical events receive chain hashes; this cannot retroactively prove their authenticity. Old offers lack rule snapshots and require a fresh quote before execution. Legacy unsecured unpaid deals cannot enter the new closing flow.
 
-Phase 2 includes separated route modules, service-owned business operations, listing search/filtering/archiving, negotiation and deal lookup, offer replacement/rejection, pre-confirmation cancellation, readable holds, creation timestamps and tested migrations. Existing endpoint URLs are preserved. All collection endpoints return arrays ordered by ascending ID with `limit` (default 100, maximum 100) and `offset` (default 0).
+Vite forwards `/api` and `/health` to port 8002. For another API port, copy `frontend/.env.example` to `frontend/.env.local`, set `BACKEND_URL`, then restart Vite. Database credentials never belong in frontend configuration. On macOS/Linux, create a venv, install `requirements.txt`, configure `.env`, and run `python -m uvicorn app.main:app --host 127.0.0.1 --port 8002 --no-proxy-headers`; run `npm ci` and `npm run dev` inside `frontend`.
 
-Phase 3 implements Argon2id password hashes, revocable HttpOnly/SameSite cookie sessions, CSRF checks, TOTP MFA for sellers/admins/finance, five-minute seller step-up, per-account and per-IP login/MFA throttling, offline breached-password rejection on password changes, private change notices, role checks and ownership checks. Actor IDs come from the session; supplied IDs must match. The React page provides sign-in and MFA setup while role dashboards remain phase 6. Shared integration contracts, agent security, business security and live integrations remain later work.
+## Human accounts and security
 
-## Sign in and test human roles
-
-Startup provisions credentials for the existing synthetic users without changing their IDs or business data. Generated demo passwords are stored only in ignored `.local/demo-accounts.json`; the database stores Argon2id hashes. To view your local demo passwords in PowerShell:
+Generated passwords are stored in ignored `.local/demo-accounts.json`:
 
 ```powershell
 Get-Content .local/demo-accounts.json
 ```
 
-Accounts: `buyer` (ID 1), `seller` (2), `admin` (3), `finance` (4), and `buyer2` (5). There is no public registration or role-selection endpoint. Open http://127.0.0.1:5173 and expand **Sign in to your account**.
+| Account | ID | Authentication and permissions |
+| --- | --- | --- |
+| buyer / buyer2 | 1 / 5 | Password; own conversations, confirmation, cancellation and refund requests |
+| seller | 2 | Password + TOTP; own listings/rules, proposals and seller takeover |
+| admin | 3 | Password + TOTP; redacted audit, pauses, hold revocation and directory |
+| finance | 4 | Password + TOTP; stored deal approvals and refund decisions |
 
-- Buyers sign in with their username/password; no authenticator is required.
-- Sellers, admins and finance sign in with username/password, then complete MFA within five minutes. On first use, choose **Set up authenticator**, add the setup key to a TOTP app, and enter its six-digit code. Later sign-ins use the existing authenticator. Sign out before switching roles.
-- Seller listing creation/edits and reserve/rule changes require an MFA verification less than five minutes old. The initial MFA login counts as fresh verification. When it expires, use **Verify sensitive changes** in the account panel, or POST `/api/v1/auth/mfa/step-up` with a new authenticator code. Previously consumed codes cannot be reused.
-- Private **Security notices** show listing/rule and password changes. Refresh them in the account panel or GET `/api/v1/auth/notices`. Notices contain no reserve values and are readable only by their owner. They are in-app notifications, not the future immutable audit ledger or outbound email service. Payout operations are not implemented.
+Privileged roles enroll an authenticator on first login and enter its six-digit code; buyers do not require MFA. Seller listing/rule writes, proposal approval and manual offers require verification within five minutes. Renew it with **Verify sensitive changes** in React or POST `/api/v1/auth/mfa/step-up`. Consumed codes cannot be reused. Sign out before changing roles.
 
-Sessions expire after **30 minutes without a protected request**, with a **12-hour absolute limit from password login**. Authenticated activity renews idle time but cannot extend the absolute limit. The opaque session cookie rotates every 15 minutes of active use; the old token stops working. CSRF tokens remain stable during periodic rotation so other browser views can continue writing. Completing login MFA rotates both the cookie and CSRF token. MFA secrets are encrypted using ignored `.local/mfa.key`; back up that file with the database. MFA recovery is not implemented.
+For Swagger: POST `/api/v1/auth/login`, then set **Authorize → X-CSRF-Token** to the returned token. Complete privileged enrollment/verification when required, then replace that CSRF token. Cookies are automatic. GET `/auth/me` reports the session and verification expiry.
 
-For Swagger, POST `/api/v1/auth/login` and set **Authorize: X-CSRF-Token** to the returned token. Buyers can proceed immediately. Privileged roles enroll if necessary and POST `/api/v1/auth/mfa/verify`, then replace the Authorize token with the new token. GET `/api/v1/auth/me` reports the current token, idle/absolute expiry and seller step-up expiry. Browser cookies are automatic. POST `/api/v1/auth/logout` revokes the session. POST `/api/v1/auth/password` accepts `current_password` and `new_password` (minimum 12 characters), checks the offline breach blocklist, records a private change notice and revokes all sessions for the account.
+Sessions use revocable HttpOnly/SameSite cookies, expire after 30 minutes idle or 12 hours absolute, and rotate every 15 minutes of activity. Completing MFA rotates both cookie and CSRF token. Password changes revoke all sessions. Five password/MFA failures lock that account/factor for 15 minutes; twenty failures lock the connection IP for 15 minutes. Caller forwarding headers are not trusted. Vite shares one loopback IP locally.
 
-| Account | Allowed business actions |
-| --- | --- |
-| Public | Health and listing browsing |
-| Buyer | Own negotiations, messages, offers, confirmation, cancellation and simulated payment |
-| Seller | Own listing/rule writes with fresh MFA; own negotiations, messages, offers and deals for viewing |
-| Finance | Deal records, pending approvals and finance decisions |
-| Admin | Redacted development events, user directory and pause flag; no deal acceptance or approval |
+Session writes require `X-CSRF-Token`. **Marketplace mutations additionally require `Idempotency-Key` (8–128 characters)**: a fresh UUID for a new action, the same key and input for retries. Reusing a key with changed input returns 409. Authentication endpoints do not require idempotency keys. Swagger exposes the header on each marketplace command.
 
-All session writes require `X-CSRF-Token`. Missing/expired sessions return 401; pending MFA, wrong roles, stale seller step-up or bad CSRF return 403; other users' resources return 404. Five failed password or MFA attempts lock that account/factor for 15 minutes. Twenty failures across usernames or accounts lock the source IP for 15 minutes. Counters use 15-minute observation windows. A new pending session cannot bypass MFA throttling. Source IP comes from the actual connection, not a caller-supplied forwarding header; local startup disables Uvicorn proxy headers. The local Vite proxy shares one loopback IP. Deployments must explicitly configure trusted proxies rather than trusting arbitrary forwarding headers.
+MFA factors are encrypted with ignored `.local/mfa.key`; preserve that key with backups. Private change notices appear in the account panel or GET `/auth/notices`. The offline breached-password starter corpus contains only ten common examples; configure `BREACHED_PASSWORDS_FILE` for broader coverage. Missing/invalid corpora fail closed. Passwords use Argon2id, and the breach lookup makes no runtime network calls. MFA recovery and production HTTPS remain pending.
 
-The password check makes **no runtime network calls**. `app/security/breached_passwords.sha1` is a small starter blocklist of 10 public common examples confirmed using HIBP on 2026-12-01. This demonstrates the deterministic control and is **not a comprehensive breach corpus**. A password absent from it is not proven breach-free. Set `BREACHED_PASSWORDS_FILE` to a larger curated offline corpus: one full SHA-1 per line, optionally followed by `:count`, with `#` comments. Missing/invalid/empty corpora fail closed with 503. SHA-1 is used only as a corpus lookup key; credentials remain stored with Argon2id. Corpus maintenance and expanded coverage are operational follow-up work. [HIBP source and offline download documentation](https://haveibeenpwned.com/API/v3#PwnedPasswords).
+## Scoped agent access (phase 4)
 
-**Internal tools reject every human role, including admin.** Real agent/MCP access is unavailable until phase 4 supplies scoped service credentials. There is no development admin bypass or shared human key. Business workflow tests use a fixture-only service dependency override; separate security tests exercise the real denied routes. The original full offer/payment Swagger walkthrough cannot be completed until the agent path is implemented. Buyer confirmation tokens, cumulative finance rules, locking and secure audit remain phase 5.
-
-`COOKIE_SECURE=false` is the loopback HTTP default; HTTPS must set it to true. `ALLOWED_ORIGINS` accepts exact comma-separated origins, defaulting to localhost/127.0.0.1 on 5173 and 8002. Production deployment is not configured.
-
-## Database migrations
-
-Startup runs `upgrade head`; it no longer uses application models to create tables directly. You can also run migrations explicitly:
+Human sessions, including admins, cannot invoke agent tools. Startup generates ignored `.local/agent-secrets.json`, containing separate harness/MCP keys and backend-only signing/confirmation keys. **Keep this bundle on the backend. Give the harness only `harness_key`, MCP only `mcp_key`, and neither service signing keys, browser sessions or database credentials.** Keys require rotation after 30 days:
 
 ```powershell
-.\scripts\postgres.ps1 migrate
-.\.venv\Scripts\python.exe -m alembic current
-.\.venv\Scripts\python.exe -m alembic check
+.\.venv\Scripts\python.exe -m app.security.agent_identity initialize
+# Coordinate rotation with both services; old credentials stop working.
+.\.venv\Scripts\python.exe -m app.security.agent_identity rotate
 ```
 
-`0001` defines the historical Phase 1 schema. On an existing unversioned database it verifies the schema before adopting it, preserving all rows. Partial or unexpected schemas fail with a diagnostic rather than being silently stamped. Unrelated teammate tables are excluded from backend autogeneration. `0002` adds UTC `created_at` fields to listings, negotiations, messages, offers and deals; pre-existing rows receive the migration time because their original creation time was not recorded. IDs, listing versions, stock, prices and history are preserved. `0003` adds nullable credential fields to users, authentication session storage and attempt throttles; credentials for the synthetic accounts are provisioned on startup. `0004` adds idle/absolute/rotation/step-up timestamps and private security notices. It revokes old sessions and clears old throttle counters to enforce the new policy; existing users, credentials, MFA factors and marketplace data are preserved.
+All following paths share `/api/v1`:
 
-For future model changes, generate a revision with `.\.venv\Scripts\python.exe -m alembic revision --autogenerate -m "Describe the change"`, inspect the generated migration, then apply it. Keep migration files in Git. Back up data before migration; downgrade operations may remove columns or tables and should not be used to reset a demo. Offline SQL generation is not supported because adoption requires inspecting the existing schema. Automatic startup migration is a local-development convenience; multi-instance deployment orchestration is deferred.
+1. Buyer POST `/negotiations` with `{"listing_id":1}` starts Q&A. Messages stay in Q&A until buyer POST `/negotiations/{nid}/begin` explicitly starts price negotiation.
+2. Buyer messages, that transition and backend approval events queue jobs. One current run is permitted per buyer/listing. Buyer-triggered runs/messages are limited to ten per minute by account and connection IP; live queue capacity is 100. Replies remain marked placeholders until phase 7.
+3. Harness polls POST `/internal/agent-runs/claim` with `X-Harness-Key` and no human cookies. A 204 means no work; 200 returns `run_id`, `credential`, `expires_at` and `context`.
+4. Only `context` goes to the model: scoped message history, public listing fields (description/FAQ capped at 200 characters), allowed tools, retrieval flag and a backend-computed counter. Treat all messages/public text as untrusted. Credentials stay in transport metadata.
+5. MCP sends `X-MCP-Key`, `Authorization: Bearer <credential>` and `Idempotency-Key` on tools. Signed credentials expire in 15 minutes and bind buyer, seller, listing, negotiation, run and tools. Out-of-scope IDs are rejected.
+6. Harness POSTs `/internal/agent-runs/{run_id}/complete` with its key. Claiming is not a retry lease: crashed jobs expire, and a later buyer action/confirmation creates a fresh run. Completion publishes no model text; real reply publishing needs phase 7 output validation.
 
-## API behavior and new endpoints
-
-Every path below has prefix `/api/v1`. Buyer/seller collections are scoped to the signed-in user. Filters cannot expand ownership; another actor ID is rejected.
-
-| Endpoint | Purpose |
+| Step | Enabled tools |
 | --- | --- |
-| `GET /listings` | Filter with `q`, `seller_id`, `status`, `limit`, `offset` |
-| `GET /seller/listings?seller_id=2` | Seller's listing collection |
-| `PATCH /seller/listings/{listing_id}` | Edit fields, stock, or `status: archived/active` |
-| `GET /negotiations` | Filter by buyer, seller, listing or state |
-| `GET /seller/negotiations?seller_id=2` | Seller's inbox, including escalations |
-| `POST /negotiations/{nid}/cancel` | Cancel an unconfirmed negotiation |
-| `GET /offers/{oid}` | Retrieve stored offer terms |
-| `POST /offers/{oid}/reject` | Reject an open offer and return to negotiating |
-| `GET /offers/{oid}/holds` | Inspect holds and their computed `expired` flag |
-| `GET /deals` | Filter by buyer, seller or status |
-| `GET /deals/{did}` | Inspect payment/finance progress |
-| `GET /admin/events?kind=offer_created` | Filter development events |
+| qa | escalate_to_seller, update_listing |
+| negotiating | make_offer, create_bundle, escalate_to_seller, update_listing |
+| offer_open | make_offer, create_bundle, set_shipping_terms, create_price_hold, escalate_to_seller |
+| closing | accept_deal, escalate_to_seller |
+| escalated | escalate_to_seller |
+| finance_pending / completed / cancelled | none |
 
-New offers supersede earlier open offers in the same negotiation. Superseded, rejected and cancelled offers cannot be confirmed. Cancellation and escalation close open offers and expire their holds. Confirmed negotiations proceed to a deal; deals above 50000 cents require the simulated finance decision. Exactly 50000 cents does not require that decision. Finance rejection marks the offer rejected and allows a fresh negotiation offer. A failed mock payment leaves stock and deal status unchanged so it can be retried. Completed payments cannot be run again in sequence. These are application consistency checks; concurrency locking, replay resistance and authenticated approvals remain deferred.
+These seven tools are the full manifest; there are no reserve/rule/identity/read tools or arbitrary notification recipients. Negotiation tools use `/internal/negotiations/{nid}/tools/{name}`. Shipping, hold and acceptance use `/internal/offers/{oid}/tools/{name}`. Unknown fields are rejected. Offers take integer `price_cents` and optional `listing_ids` (maximum ten); shipping takes `standard` or `free`; hold/acceptance take no fields; escalation takes an enum `issue`. `update_listing` creates only a description/FAQ proposal, requiring owner approval with fresh MFA through `/seller/listing-proposals/{pid}`.
 
-Listing stock zero means `sold`; archived listings stay archived when stock changes until explicitly reactivated. Input errors return 422, missing records 404, and conflicting workflow actions 409. Unavailable mock agent/payment/notification integrations return 502. Listing ingestion notification occurs after the listing commit; if that integration fails, the committed listing remains and the API reports 502. Reliable outbox/retry semantics for real integrations are deferred. Holds currently record expiry only; they do not reserve inventory or enforce prices.
+Runs allow eight calls and two side-effect attempts. Identical repeated calls with new keys stop the run; same-key retries replay the original response. Three rejected calls escalate and revoke the run. Authenticated schema/scope failures count toward rejection budgets. Signature/service failures are audited as unverified callers.
 
-## Workflow sequence (agent HTTP access pending phase 4)
+## Transaction rules (phase 5)
 
-The following sequence documents the business service workflow. Agent-only steps are currently disabled over HTTP; do not use admin credentials for them. The automated workflow suite can exercise the sequence using its fixture-only service override. Every path below has prefix `/api/v1`. Amounts are integer cents. Synthetic IDs: buyer 1, seller 2, admin 3, finance 4, second buyer 5; camera listing 1 ($300), lens listing 2 ($350).
+Marketplace writes acquire the settings-row lock before validation and changes (SQLite uses `BEGIN IMMEDIATE`); PostgreSQL has a two-second lock timeout. This intentionally serializes local writes for correctness over throughput.
 
-1. GET `/listings`. Sign in as **seller**. For a repeatable demo, POST `/seller/listings` with `{"seller_id":2,"title":"Demo Camera","description":"Synthetic workflow item","price_cents":30000,"stock":2}`. Copy its `id` as `listing_id`.
-   Set its seller rules with PUT `/seller/listings/{listing_id}/rules` and `{"reserve_cents":24000,"max_discount_percent":15,"free_shipping":true}`. GET the same URL to inspect the saved rules; pricing enforcement remains deferred.
-2. Sign out and sign in as **buyer**. POST `/negotiations` with `{"buyer_id":1,"listing_id":<listing_id>}`. Replace the placeholder with that number; copy the returned `id` as `nid`.
-3. POST `/negotiations/{nid}/messages` with `{"content":"Would you accept $270?"}`. This stores the message and a mock reply; it does NOT call an LLM.
-4. Agent-only step (unavailable over HTTP until phase 4). POST `/internal/negotiations/{nid}/tools/make_offer` with `{"price_cents":27000}`. Copy returned `id` as `oid`. This simulates a future MCP request.
-5. Through the future agent service, optionally set shipping (`POST /internal/offers/{oid}/tools/set_shipping_terms`, `{"shipping":"free"}`) and create a hold (`POST /internal/offers/{oid}/tools/create_price_hold`, no body). Trying `accept_deal` before confirmation through the agent service should return 409. Then sign in as **buyer**, inspect GET `/offers/{oid}` and GET `/offers/{oid}/holds`, and POST `/offers/{oid}/confirm` (no body).
-6. Agent-only step: POST `/internal/offers/{oid}/tools/accept_deal` (no body). Copy returned `id` as `did`.
-7. Sign in as **buyer**. POST `/dev/deals/{did}/pay` (no body). Mock escrow succeeds and stock is decremented.
-8. GET `/deals/{did}` and GET `/listings/{listing_id}`: the deal is `completed` and stock fell from 2 to 1. As **admin**, GET `/admin/events` to inspect basic development events (NOT a secure audit trail).
+- Per-item floor: `max(reserve, ceil(list_price * (100 - max_discount_percent) / 100))`. Bundles contain the credential's base listing and only the same seller's items. Agent offers use the fixed 100/95/90/85/80-percent ladder, five-second cooldown, five-percent minimum price change and five verdicts per buyer/listing across runs. Floor/ladder failures use identical minimal rejection. Seller offers also obey the floor.
+- Shipping must match seller rules. Holds last 15 minutes: one per listing, two per buyer (one for accounts under 24 hours old), with a one-hour buyer/listing cooldown. Holds reserve without decrementing stock. Three expired unpaid holds suspend hold privileges. Replacement, cancellation, successful escrow and admin revocation release reservations.
+- Policy checks clean expired reservations. For idle periods, run `.\.venv\Scripts\python.exe -m app.services.policy_engine expire-holds` periodically; no OS scheduler is installed.
+- Quotes snapshot listing and rule versions; changed content, price, rules or stock require a fresh quote. A database constraint also prevents negative stock.
+- Buyer POST `/offers/{oid}/confirm` creates a deal with stored terms. Gross committed/pending purchases **over 50000 cents per buyer/seller/UTC day** require finance approval. Splitting purchases cannot bypass the gate. Rejected deals are excluded; refunds do not erase gross daily spending.
+- Finance GET `/finance/approvals`, then POST `/finance/approvals/{did}` with `{"approved":true}` or `false`. Approval binds stored terms, versions and UTC day. Admins cannot approve or accept.
+- After buyer and required finance approval, the backend stores a signed, single-use confirmation valid for at most five minutes, capped at UTC midnight. It is never returned to buyers, the model, harness or MCP. Expiry requires buyer reconfirmation. Acceptance rechecks terms, versions, reservations and cumulative finance requirements inside the transaction.
+- Closing `accept_deal` executes simulated escrow and stock decrement together. Same-key retries return the original result. `/dev/deals/{did}/pay` is not a second payment step; completed or legacy unsecured deals cannot use it.
 
-For finance, create two fresh same-seller listings and start a separate negotiation on one of them. Use `create_bundle` instead of `make_offer` with `{"price_cents":60000,"listing_ids":[<first_id>,<second_id>]}`. Replace the placeholders with actual IDs. After confirming and accepting, payment should return 409 until GET `/finance/approvals` and as **finance**, POST `/finance/approvals/{did}` with `{"approved":true}`. Finally use mock pay. To test rejection instead, send `{"approved":false}` and create a new offer. No database reset is needed. The threshold is per deal only, not the cumulative daily rule in M1.
+Seller takeover: POST `/seller/negotiations/{nid}/takeover`, then `/messages` or `/offers` beneath that path. Agent credentials are revoked. The buyer still confirms the seller offer; finance still approves when required. The backend then executes the simulated deal without granting humans agent credentials.
 
-## Architecture and integration boundaries
+Buyer full-refund requests use POST `/deals/{did}/refunds`, with reason `cancelled_order`, `item_not_received` or `item_not_as_described`. Finance GET `/finance/refunds`, then POST `/finance/refunds/{rid}`. Successful finance-approved simulated refunds restore stock once. Partial refunds, delivery, escrow release, payouts and dispute adjudication remain future workflows.
 
-- `app/models.py`: business data tables, including private seller rules separate from public listings.
-- `app/schemas.py`: typed HTTP input and response models for Swagger and future clients.
-- `app/seed.py`: synthetic demo records, preserved across restarts.
-- `frontend/`: React/Vite/TypeScript product collection, typed API client, development proxy and npm lockfile.
-- `scripts/postgres.ps1`: setup, start, stop, status and migrations for the project database.
-- `app/api/routes.py`: API assembly plus public/seller listing routes.
-- `app/api/negotiations.py`: negotiation discovery, messages, cancellation and escalation.
-- `app/api/offers.py`: offers, holds, confirmation and deal lookup.
-- `app/api/operations.py`: finance, administration and synthetic development endpoints.
-- `app/services/marketplace.py`: listing and private-rule business operations.
-- `app/services/workflow.py`: negotiation, offer, finance and payment operations, persistence helpers and development events.
-- `migrations/`: frozen Phase 1 baseline and additive schema upgrades.
-- `app/api/auth.py`: password, MFA, session and password-change endpoints.
-- `app/security/authentication.py`: password hashing, session/CSRF checks, encrypted TOTP and attempt limits.
-- `app/security/authorization.py`: role and ownership dependencies shared by routes.
-- `app/services/policy_engine.py`: future policy boundary; effective minimum helper is NOT called on writes.
-- `app/security/`: documented future authentication, authorization, credential and tool permission modules.
-- `app/integrations/ports.py`: replaceable agent, ingestion, payment and notification protocols and local mocks. No network calls.
-- `tests/`: basic business flow tests, not security verification evidence.
+## Pause and audit
 
-MCP teammate should call internal REST routes, not PostgreSQL. Agent teammate replaces MockAgent through AgentPort. RAG teammate replaces MockIngestion and agrees on listing/version and retrieval contracts; no image upload or retrieval yet. Output sinks teammate replaces payment and notification mocks and defines shipping sandbox interface. Exact contracts are provisional. The submitted M1 says no agent read tools; this scaffold follows that design, with six action routes and no `update_listing` tool pending team agreement. Seller listing editing is separate. No agent-generated changes to seller rules are implemented.
+Admin PUT `/admin/kill-switch` accepts `paused` and `scope`: `global`, `seller`, `negotiation` or `retrieval`. Seller/negotiation scopes also require `target_id`. Matching run credentials are permanently revoked by global/seller/negotiation pauses; unpausing does not revive them. Retrieval-only pause is passed to harness context; the future retrieval adapter must honor it. Admin POST `/admin/holds/{hid}/revoke` releases a reservation.
 
-## Deferred work (not implemented security controls)
+Tool outcomes, denied requests and idempotent retries are audited with argument/result/context hashes, run identity, source message, policy version and credential fingerprint. Bearer tokens are never logged. Database triggers append every listing/rule insert, update and delete, including trusted actor context and keyed before/after hashes; HMAC prevents easy guessing of reserves from plain hashes. Unexpected writers and changes during open negotiations create private seller alerts. Ordinary listing/rule writes also create private notices.
 
-Agent/MCP credentials; capability/workflow permissions; effective minimum and reserve secrecy, counter ladder, quotas; bundle seller scoping; shipping policy; hold blocking/expiry enforcement; cumulative daily finance rules; confirmation tokens; stock locking/idempotency and stale rule checks; append-only hash-chained audit of all calls; kill-switch enforcement; DB grants and public view; sanitized agent outputs; photo uploads/ingestion; real service integration; seller takeover and messaging; refunds, disputes and delivery/release; Docker and CI. Do not claim these as completed controls.
+The SHA-256 chain has a stored head, and SQL update/delete of entries is blocked by triggers. Admin GET `/admin/events` returns redacted entries/hashes; `/admin/audit/verify` verifies the stored chain. A database owner who disables guards or rewrites the whole chain remains outside this guarantee. External immutable storage/anchoring is not configured.
 
-## Tests
+Agent listing context queries the explicit `listing_public` view. Rules live in a separate backend table; external agent services receive no DB credentials. The local API login owns its schema for migrations: production per-service grants, a restricted deal-write function and grants regression checks remain deployment work. Tests check the view's exact columns and seven-tool manifest; CI enforcement and a pinned real MCP manifest remain later work.
 
-Run `.\scripts\test.ps1` for isolated in-memory SQLite tests. Run `.\scripts\test.ps1 -Postgres` for the same suite against the configured PostgreSQL database: each test creates and drops its own randomly named schema, leaving application tables untouched. Tests cover browsing/editing, filters/pagination, invalid inputs, message history and mock-agent failure, offer replacement/rejection, shipping/holds, cancellation, escalation, finance approval/rejection and threshold boundaries, payment failure/retry, sequential duplicate payment, and migration preservation/round trips. Phase 2 workflow tests use explicit role-specific test sessions and a fixture-only agent dependency override. Separate security tests use real password/MFA endpoints and verify role denial, ownership isolation, actor spoofing, session rotation/expiry/revocation, CSRF/origin rejection, attempt limits, OTP replay and password changes. These are backend control tests; they do not establish end-to-end agent or deployment security. A third-party Starlette/AnyIO deprecation warning is currently emitted.
+## Tests and remaining work
 
-For the frontend, run `npm.cmd run build` inside `frontend` for TypeScript checks and a production build. Use `npm.cmd ci` to restore the exact dependency versions in `package-lock.json`. Vite's proxy is for local development; production frontend hosting and API routing are not configured.
+```powershell
+.\scripts\test.ps1
+.\scripts\test.ps1 -Postgres
+```
+
+Tests use isolated SQLite memory databases or randomly named PostgreSQL schemas. They cover human authentication/ownership/CSRF, signed service scope, stage restrictions, pricing/holds, cumulative finance, stale/expired confirmation, idempotency, takeover/refunds, pause enforcement, audit guards and migration preservation. PostgreSQL also tests two concurrent buyers competing for one item and requires exactly one simulated charge. Fixtures use real signed test service identities; no admin testing bypass is shipped. Current third-party warnings are deprecations.
+
+Run `npm.cmd run build` inside `frontend` for TypeScript checks and the production build. Restore frontend packages with `npm.cmd ci`.
+
+Live agent/MCP/RAG/vision, reply validation, prompt-injection defenses, safe rendering/email sinks, photos, fair inference scheduling and token budgets require teammate integration. Real payment adapters need stable deal/refund IDs for provider idempotency and reconciliation of uncertain remote outcomes: database rollback cannot undo an external payment. Current mocks move no money. Docker, TLS/trusted proxy configuration, CI security scans/locks, restricted DB grants, production secrets management, broader breach-corpus maintenance and MFA recovery remain outstanding.
+
+## Repository contents
+
+Track `app/`, `frontend/`, `scripts/`, `tests/`, `migrations/`, root configuration/docs, sanitized `.env.example` files and `frontend/package-lock.json`. Generated dependencies/builds, `.local/` (service keys, MFA keys, DB state/backups), real `.env` files and caches are ignored. Keep local credentials securely with backups. Setup performs no Git commit or push.

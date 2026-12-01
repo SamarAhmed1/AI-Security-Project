@@ -48,6 +48,10 @@ def database_engine(request):
 def raw_client(monkeypatch, database_engine):
     from cryptography.fernet import Fernet
     from app.security import authentication as auth
+    from app.security import agent_identity as identity
+    keys={name: name + "-" + "x"*64 for name in ("harness_key","mcp_key","signing_key","confirmation_key")}
+    monkeypatch.setattr(identity,"service_secrets",lambda: keys)
+    monkeypatch.setattr(main,"service_secrets",lambda: keys)
     test_cipher = Fernet(Fernet.generate_key())
     monkeypatch.setattr(auth, 'cipher', lambda: test_cipher)
     monkeypatch.setattr(auth, 'demo_passwords', lambda: {
@@ -67,7 +71,12 @@ def raw_client(monkeypatch, database_engine):
 
     main.app.dependency_overrides[db_session] = test_session
     try:
-        with TestClient(main.app) as test_client:
+        class CommandClient(TestClient):
+            def request(self,method,url,**kwargs):
+                headers=dict(kwargs.pop('headers',{}) or {})
+                headers.setdefault('Idempotency-Key',str(uuid4()))
+                return super().request(method,url,headers=headers,**kwargs)
+        with CommandClient(main.app) as test_client:
             yield test_client
     finally:
         main.app.dependency_overrides.pop(db_session, None)
@@ -75,10 +84,11 @@ def raw_client(monkeypatch, database_engine):
 
 @pytest.fixture
 def client(raw_client, database_engine):
-    """Phase 2 workflows use separate pre-authenticated role sessions.
+    """Business workflows use separate pre-authenticated role sessions.
 
     These fixtures exercise route authorization without repeatedly enrolling MFA.
-    Authentication/security tests use raw_client and the real login/MFA endpoints.
+    Tool requests use real scoped test service credentials; there is no auth bypass.
+    Authentication/security tests use raw_client and real login/MFA endpoints.
     """
     from datetime import timedelta
     import secrets
@@ -127,6 +137,33 @@ def client(raw_client, database_engine):
                         negotiation = db.get(Negotiation, offer.negotiation_id) if offer else None
                     if negotiation:
                         uid = negotiation.buyer_id
+            if '/internal/' in path and '/tools/' in path:
+                from app.services import agent_tools
+                from app.models import BuyerBudget
+                from app.security import agent_identity as identity
+                from datetime import timedelta
+                with sessions() as db:
+                    from app.services.audit import lock_market
+                    lock_market(db)
+                    parts=path.split('/')
+                    if 'negotiations' in parts:
+                        nid=int(parts[parts.index('negotiations')+1])
+                    else:
+                        offer=db.get(Offer,int(parts[parts.index('offers')+1]))
+                        nid=offer.negotiation_id if offer else 999
+                    negotiation=db.get(Negotiation,nid)
+                    if negotiation:
+                        if negotiation.state=='qa': negotiation.state='negotiating'
+                        budget=db.get(BuyerBudget,(negotiation.buyer_id,negotiation.listing_id))
+                        if budget: budget.last_offer_at=now()-timedelta(seconds=10)
+                        agent_tools.queue_run(db,negotiation,'test_workflow')
+                        db.commit()
+                raw_client.cookies.clear()
+                claim=raw_client.post('/api/v1/internal/agent-runs/claim',headers={'X-Harness-Key':identity.service_secrets()['harness_key']})
+                assert claim.status_code==200,claim.text
+                return raw_client.request(method,url,headers={
+                    'X-MCP-Key':identity.service_secrets()['mcp_key'],
+                    'Authorization':'Bearer '+claim.json()['credential']},**kwargs)
             token, csrf = cookies[uid]
             raw_client.cookies.clear()
             raw_client.cookies.set(COOKIE, token)
@@ -137,9 +174,4 @@ def client(raw_client, database_engine):
         def put(self, url, **kwargs): return self.request('PUT', url, **kwargs)
         def patch(self, url, **kwargs): return self.request('PATCH', url, **kwargs)
 
-    from app.security.authorization import agent_only
-    main.app.dependency_overrides[agent_only] = lambda: object()
-    try:
-        yield WorkflowClient()
-    finally:
-        main.app.dependency_overrides.pop(agent_only, None)
+    return WorkflowClient()

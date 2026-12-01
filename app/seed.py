@@ -5,6 +5,12 @@ from sqlalchemy import text
 
 
 def seed_demo_data(db):
+    from .services.audit import actor_context
+    db.info['actor']={'kind':'seed'}
+    actor_context(db)
+    if db.get(Settings, 1) is None:
+        db.add(Settings(id=1))
+        db.flush()
     # Preserve existing demo activity on subsequent starts.
     if db.get(User, 1) is not None:
         return
@@ -27,7 +33,6 @@ def seed_demo_data(db):
         SellerRule(listing_id=1, reserve_cents=24000,
                    max_discount_percent=15, free_shipping=True),
         SellerRule(listing_id=2, reserve_cents=28000, max_discount_percent=20),
-        Settings(id=1),
     ])
     db.flush()
     # Explicit demo IDs do not advance PostgreSQL identity sequences.

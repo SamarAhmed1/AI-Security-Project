@@ -4,6 +4,8 @@ from sqlalchemy import or_
 from ..integrations import ports
 from ..models import Listing, SellerRule, SecurityNotice, User
 from .workflow import call_integration, record, require, rows, save
+from .audit import lock_market
+from .policy_engine import require_recent_seller
 
 
 def list_listings(db, *, seller_id=None, status=None, q=None, limit=100, offset=0):
@@ -19,6 +21,8 @@ def list_listings(db, *, seller_id=None, status=None, q=None, limit=100, offset=
 
 
 def create_listing(db, body):
+    lock_market(db)
+    require_recent_seller(db)
     require(db, User, body.seller_id)
     listing = Listing(**body.model_dump(), status='active' if body.stock else 'sold')
     db.add(listing)
@@ -31,6 +35,8 @@ def create_listing(db, body):
 
 
 def edit_listing(db, listing_id, body):
+    lock_market(db)
+    require_recent_seller(db)
     listing = require(db, Listing, listing_id)
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(listing, key, value)
@@ -45,6 +51,8 @@ def edit_listing(db, listing_id, body):
 
 
 def set_rules(db, listing_id, body):
+    lock_market(db)
+    require_recent_seller(db)
     require(db, Listing, listing_id)
     rules = db.get(SellerRule, listing_id)
     if rules is None:

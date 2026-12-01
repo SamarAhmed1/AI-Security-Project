@@ -1,7 +1,8 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, JSON, String, Text, func
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, JSON, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.dialects.postgresql import JSONB
 
 from .database import Base
 
@@ -24,6 +25,8 @@ class User(Base):
     password_hash: Mapped[str | None] = mapped_column(Text)
     totp_secret: Mapped[str | None] = mapped_column(Text)
     totp_last_counter: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, server_default=func.current_timestamp())
+    hold_strikes: Mapped[int] = mapped_column(default=0, server_default='0')
 
 
 class AuthSession(Base):
@@ -67,6 +70,8 @@ class Listing(CreatedRecord, Base):
     stock: Mapped[int] = mapped_column(default=1)
     version: Mapped[int] = mapped_column(default=1)
     status: Mapped[str] = mapped_column(String(30), default='active')
+    faq: Mapped[str] = mapped_column(Text, default='', server_default=text("''"))
+    __table_args__ = (CheckConstraint('stock >= 0', name='ck_listings_stock_nonnegative'),)
 
 
 class SellerRule(Base):
@@ -85,6 +90,8 @@ class Negotiation(CreatedRecord, Base):
     seller_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
     listing_id: Mapped[int] = mapped_column(ForeignKey('listings.id'))
     state: Mapped[str] = mapped_column(String(30), default='qa')
+    rejected_tools: Mapped[int] = mapped_column(default=0, server_default='0')
+    seller_taken_over: Mapped[bool] = mapped_column(default=False, server_default='false')
 
 
 class Message(CreatedRecord, Base):
@@ -104,6 +111,7 @@ class Offer(CreatedRecord, Base):
     shipping: Mapped[str] = mapped_column(String(30), default='standard')
     status: Mapped[str] = mapped_column(String(30), default='open')
     listing_versions: Mapped[dict[str, int]] = mapped_column(JSON)
+    rule_versions: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), 'postgresql'), default=dict, server_default='{}')
 
 
 class Hold(Base):
@@ -111,6 +119,7 @@ class Hold(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     offer_id: Mapped[int] = mapped_column(ForeignKey('offers.id'))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(30), default='active', server_default='active')
 
 
 class Deal(CreatedRecord, Base):
@@ -120,6 +129,12 @@ class Deal(CreatedRecord, Base):
     price_cents: Mapped[int]
     status: Mapped[str] = mapped_column(String(30))
     payment_status: Mapped[str] = mapped_column(String(30), default='not_started')
+    terms: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), 'postgresql'), default=dict, server_default='{}')
+    terms_hash: Mapped[str] = mapped_column(String(64), default='', server_default=text("''"))
+    business_day: Mapped[date | None] = mapped_column(Date)
+    finance_required: Mapped[bool] = mapped_column(default=False, server_default='false')
+    finance_approved_by: Mapped[int | None] = mapped_column(ForeignKey('users.id', name='fk_deals_finance_approver'))
+    finance_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Event(Base):
@@ -128,9 +143,89 @@ class Event(Base):
     kind: Mapped[str] = mapped_column(String(80))
     details: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    previous_hash: Mapped[str] = mapped_column(String(64), default='', server_default=text("''"))
+    entry_hash: Mapped[str] = mapped_column(String(64), default='', server_default=text("''"))
+    payload: Mapped[str] = mapped_column(Text, default='', server_default=text("''"))
 
 
 class Settings(Base):
     __tablename__ = 'settings'
     id: Mapped[int] = mapped_column(primary_key=True)
     agent_paused: Mapped[bool] = mapped_column(default=False)
+    retrieval_paused: Mapped[bool] = mapped_column(default=False, server_default='false')
+    audit_head: Mapped[str] = mapped_column(String(64), default='0' * 64, server_default='0' * 64)
+    ledger_key: Mapped[str] = mapped_column(String(64), default=lambda: __import__('secrets').token_hex(32), server_default=text("''"))
+
+
+class AgentRun(CreatedRecord, Base):
+    __tablename__ = 'agent_runs'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    negotiation_id: Mapped[int] = mapped_column(ForeignKey('negotiations.id'), index=True)
+    message_id: Mapped[int | None] = mapped_column(ForeignKey('messages.id'), unique=True)
+    trigger: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(20), default='queued')
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    allowed_tools: Mapped[list] = mapped_column(JSON)
+    credential_hash: Mapped[str | None] = mapped_column(String(64))
+    calls: Mapped[int] = mapped_column(default=0)
+    effects: Mapped[int] = mapped_column(default=0)
+    last_call_hash: Mapped[str | None] = mapped_column(String(64))
+
+
+class BuyerBudget(Base):
+    __tablename__ = 'buyer_budgets'
+    buyer_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    listing_id: Mapped[int] = mapped_column(ForeignKey('listings.id'), primary_key=True)
+    verdicts: Mapped[int] = mapped_column(default=0)
+    last_offer_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_hold_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InventoryReservation(Base):
+    __tablename__ = 'inventory_reservations'
+    listing_id: Mapped[int] = mapped_column(ForeignKey('listings.id'), primary_key=True)
+    hold_id: Mapped[int] = mapped_column(ForeignKey('holds.id'))
+    buyer_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BuyerConfirmation(Base):
+    __tablename__ = 'buyer_confirmations'
+    offer_id: Mapped[int] = mapped_column(ForeignKey('offers.id'), primary_key=True)
+    buyer_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    terms_hash: Mapped[str] = mapped_column(String(64))
+    token: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = 'idempotency_records'
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    response: Mapped[dict] = mapped_column(JSON)
+
+
+class ListingProposal(CreatedRecord, Base):
+    __tablename__ = 'listing_proposals'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    negotiation_id: Mapped[int] = mapped_column(ForeignKey('negotiations.id'))
+    listing_id: Mapped[int] = mapped_column(ForeignKey('listings.id'))
+    listing_version: Mapped[int]
+    changes: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default='pending')
+
+
+class PauseScope(Base):
+    __tablename__ = 'pause_scopes'
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    paused: Mapped[bool] = mapped_column(default=True)
+
+
+class Refund(CreatedRecord, Base):
+    __tablename__ = 'refunds'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    deal_id: Mapped[int] = mapped_column(ForeignKey('deals.id'), unique=True)
+    reason: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20), default='finance_pending')
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'))

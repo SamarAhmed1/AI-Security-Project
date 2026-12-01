@@ -9,11 +9,16 @@ from .database import Session, engine, upgrade_database
 from .seed import seed_demo_data
 from .security.authentication import provision_demo_accounts
 from .api.auth import router as auth_router
+from .security.agent_identity import service_secrets
+from .services.audit import record as audit_record
+from .services.audit import lock_market
+import hashlib
 
 
 @asynccontextmanager
 async def lifespan(app):
     upgrade_database(engine)
+    service_secrets()
     with Session() as db:
         seed_demo_data(db)
         provision_demo_accounts(db)
@@ -22,7 +27,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title='Digital Bazaar - INSECURE LOCAL DEVELOPMENT ONLY',
-    version='0.3.1',
+    version='0.5.0',
     lifespan=lifespan,
     description=(
         'Local synthetic-data backend with cookie sessions and human role/ownership checks. '
@@ -34,12 +39,39 @@ app = FastAPI(
         '(27000 means $270). Internal tools simulate future MCP requests.'
         ' List endpoints use limit (1-100) and offset, ordered by ascending ID.'
         ' Buyer/seller collections are restricted to the signed-in owner. '
-        'Human sessions cannot invoke internal tools. They stay unavailable until phase 4 agent credentials.'
+        'Internal tools require both MCP service identity and a signed scoped agent credential. '
+        'Marketplace writes require an Idempotency-Key. Buyer and finance approval precede agent execution.'
     ),
     swagger_ui_parameters={'defaultModelsExpandDepth': -1},
 )
 app.include_router(router)
 app.include_router(auth_router, prefix='/api/v1')
+
+
+@app.middleware('http')
+async def audit_tool_failures(request: Request, call_next):
+    is_tool='/internal/' in request.url.path and '/tools/' in request.url.path
+    raw=await request.body() if is_tool else b''
+    if is_tool and len(raw)>16384:
+        response=JSONResponse(status_code=413,content={'detail':'Tool payload too large'})
+    else:
+        response=await call_next(request)
+    if is_tool and response.status_code>=400 and not getattr(request.state,'audit_logged',False):
+        with Session() as db:
+            db.info['actor']=getattr(request.state,'audit_actor',{'kind':'unverified_caller'})
+            if db.info['actor'].get('kind')=='agent':
+                from .models import AgentRun,Negotiation
+                from .services.agent_tools import reject_run
+                lock_market(db)
+                run=db.get(AgentRun,db.info['actor']['run_id'])
+                if run:
+                    run.calls+=1
+                    if run.calls>8: run.status='revoked'
+                    reject_run(db,run,db.get(Negotiation,run.negotiation_id))
+            audit_record(db,'tool_denied',path=request.url.path[:200],
+                         argument_hash=hashlib.sha256(raw).hexdigest(),status=response.status_code)
+            db.commit()
+    return response
 
 
 @app.exception_handler(RequestValidationError)
