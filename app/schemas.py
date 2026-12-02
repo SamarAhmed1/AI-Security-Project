@@ -31,6 +31,10 @@ class PageParams(InputModel):
     offset: int = Field(default=0, ge=0)
 
 
+class MessageQuery(PageParams):
+    order: Literal['asc', 'desc'] = 'asc'
+
+
 class ListingQuery(PageParams):
     seller_id: PositiveInt | None = None
     status: ListingStatus | None = None
@@ -174,6 +178,7 @@ class NegotiationOut(CreatedOut):
     seller_id: int
     listing_id: int
     state: NegotiationState
+    seller_taken_over: bool
 
 
 class MessageOut(CreatedOut):

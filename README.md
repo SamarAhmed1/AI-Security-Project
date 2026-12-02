@@ -1,6 +1,6 @@
-﻿# Digital Bazaar — phases 1–5
+# Digital Bazaar — phases 1–6
 
-FastAPI/PostgreSQL backend, React/TypeScript frontend foundation, versioned migrations and simulated integrations. API version: **0.5.0**. Phases 1–5 cover local setup, backend workflows, human authentication, scoped agent access and business transaction controls. Role dashboards are phase 6, teammates' live integrations phase 7, and deployment/CI phase 8.
+FastAPI/PostgreSQL backend, React/TypeScript role workspaces, versioned migrations and simulated integrations. API version: **0.6.0**. Phases 1–6 cover local setup, backend workflows, human authentication, scoped agent access, business transaction controls and the human frontend. Teammates' live integrations are phase 7, followed by deployment and final security evidence in phase 8.
 
 **Local development with synthetic data only.** Agent replies, escrow, refunds, ingestion and outbound notifications are simulated. Backend tests do not establish security of a future model, MCP host or deployed environment.
 
@@ -20,7 +20,7 @@ In a second terminal at the same root:
 .\scripts\frontend.ps1
 ```
 
-Open http://127.0.0.1:5173 for listings and account sign-in, or http://127.0.0.1:8002/docs for API testing. Stop servers with Ctrl+C in their terminals. The scripts detect existing Digital Bazaar instances. Negotiation screens and role dashboards remain phase 6.
+Open http://127.0.0.1:5173 for the collection, account settings and role workspaces, or http://127.0.0.1:8002/docs for API testing. Stop servers with Ctrl+C in their terminals. The scripts detect existing Digital Bazaar instances. Restart an existing API launched without `-Reload` after code updates so the new routes become available.
 
 On later starts, run `.\scripts\postgres.ps1 start` before starting the API. The database helper also accepts `status` and `stop`. It creates an isolated cluster in ignored `.local/postgres/`, listening on `127.0.0.1:55432`, with generated credentials and a separate non-superuser database owner (`bazaar_app`); it preserves existing `.env` and does not modify the Windows PostgreSQL service.
 
@@ -114,6 +114,23 @@ Agent listing context queries the explicit `listing_public` view. Rules live in 
 
 ## Tests and remaining work
 
+### Human frontend (phase 6)
+
+Sign-in and MFA select the workspace for the authenticated role; there is no client-side role selector. **Collection** and **My workspace** switch views. Account settings retain enrollment, seller step-up, private notices, password changes and sign-out. Protected 401 responses return to sign-in. Private data is fetched without caching and discarded on account changes. Reads refresh explicitly; no background polling keeps an idle session alive.
+
+| Workspace | Available screens |
+| --- | --- |
+| Buyer | Search/filter/paginate listings; conversations/chat; begin negotiation; stored offers/holds; confirm/renew/reject; cancel; orders; full-refund requests/history |
+| Seller | Own listings, create/edit/archive, private reserve/rules, inbox, takeover, replies/manual offers, description/FAQ proposal approval, deals/refund status |
+| Finance | Stored terms/versions, deal approval/rejection, full-refund review with original terms, all deals |
+| Admin | Scoped pauses, hold revocation, paginated/filtered redacted audit, chain verification, read-only directory |
+
+Sensitive seller saves are disabled until fresh MFA is available; backend authorization remains authoritative. Financial cards use stored terms. Messages/proposals/audit values render as plain React text. The browser receives no service/signing keys and cannot call internal tools. Uncertain writes retain their command key for a same-input retry during the workspace session, including after other actions. Reload/sign-out clears this retry state: inspect the stored result before repeating an uncertain action after a reload.
+
+Additive API support: negotiations expose `seller_taken_over`; owned refund history is GET `/deals/{did}/refunds`; seller proposals accept `limit`/`offset`; messages optionally accept `order=desc` for their latest page (default remains ascending). Phase 6 needs no schema migration.
+
+### Automated checks
+
 ```powershell
 .\scripts\test.ps1
 .\scripts\test.ps1 -Postgres
@@ -121,7 +138,27 @@ Agent listing context queries the explicit `listing_public` view. Rules live in 
 
 Tests use isolated SQLite memory databases or randomly named PostgreSQL schemas. They cover human authentication/ownership/CSRF, signed service scope, stage restrictions, pricing/holds, cumulative finance, stale/expired confirmation, idempotency, takeover/refunds, pause enforcement, audit guards and migration preservation. PostgreSQL also tests two concurrent buyers competing for one item and requires exactly one simulated charge. Fixtures use real signed test service identities; no admin testing bypass is shipped. Current third-party warnings are deprecations.
 
-Run `npm.cmd run build` inside `frontend` for TypeScript checks and the production build. Restore frontend packages with `npm.cmd ci`.
+Inside `frontend`, run `npm.cmd test` for request/retry/security client tests and `npm.cmd run build` for TypeScript checks and the production build. Tests use Node's built-in runner and the existing TypeScript compiler; no new test dependency is installed. Restore packages with `npm.cmd ci`.
+
+### Final manual regression
+
+Use synthetic listings and sign out between roles. Passwords remain in ignored `.local/demo-accounts.json`; use existing authenticator enrollment. Track the listing/conversation/offer/deal IDs shown on screen. Refresh after another account acts.
+
+1. **Public/account:** search/filter the collection; test pagination/empty results. Buyer login requires no MFA; privileged accounts require MFA. Test wrong credentials, sign-out, notices, expired seller step-up and renewal. Password changes revoke sessions: keep your chosen local password; the generated demo password file is not rewritten.
+2. **Seller listing:** create a synthetic $600.00 item, stock 1. Edit it to set reserve $500.00, discount 10% and shipping choices. Check description/FAQ, archive/unarchive and leave it available.
+3. **Buyer conversation:** choose that item, start a conversation, send a message and choose **Begin negotiating**. The reply is a marked demo placeholder. Test newer/older message pages when enough messages exist. Other buyers must not see the conversation.
+4. **Seller takeover:** open the conversation in Negotiation inbox, take over, reply and make a $550.00 offer with its listing ID. This exercises the human path while the live agent is absent; admin credentials cannot invoke agent tools.
+5. **Buyer confirmation:** refresh, review the exact stored offer/shipping and confirm. Orders & refunds should show Finance review; stock stays 1. Run separate rejection/cancellation cases before execution.
+6. **Finance:** review stored items, amount, buyer/seller and versions, then approve. Seller takeover lets the backend complete simulated execution. Check Completed and stock 0. Separately test finance rejection; admins/sellers must not gain approval access. Re-quote changed/expired terms when necessary.
+7. **Refund:** buyer requests a full refund with a reason. Finance reviews the original terms and approves. Buyer/seller see Refunded and inventory returns to 1 once. Test refund rejection on another completed synthetic deal.
+8. **Proposals:** after the real harness creates a description/FAQ proposal, review and approve/reject with fresh MFA. Until integration, the screen is empty and backend tests cover permissions/version checks.
+9. **Admin:** pause/resume scopes, inspect/filter/paginate audit, verify the chain and revoke a test hold when a harness has created one. Resuming must not revive revoked runs. Directory stays read-only. Automated tests cover holds/tools until real MCP integration.
+10. **Layout/failures:** test phone width, keyboard navigation, long messages and HTML-looking text (must remain text). Stop the API to check errors/retry, restart and refresh. Full model/RAG/email/provider regression follows phase 7.
+
+### Remaining phases and teammate dependencies
+
+- **Phase 7 — live integration:** connect teammate-owned agent/Ollama harness, MCP and pinned tool manifest, RAG/retrieval, vision/ingestion and notifications. Add validated replies, safe output sinks, live retrieval pause enforcement and inference budgets. This is the main dependency on the other members' services and agreed contracts.
+- **Phase 8 — deployment and evidence:** assemble everyone's services, containers/network/DB grants, TLS/secrets, CI scans/locks/SBOM, adversarial end-to-end regression and capstone evidence. It requires the team's final configurations and tests. External payment providers, payouts, delivery and disputes remain beyond the current mock workflow.
 
 Live agent/MCP/RAG/vision, reply validation, prompt-injection defenses, safe rendering/email sinks, photos, fair inference scheduling and token budgets require teammate integration. Real payment adapters need stable deal/refund IDs for provider idempotency and reconciliation of uncertain remote outcomes: database rollback cannot undo an external payment. Current mocks move no money. Docker, TLS/trusted proxy configuration, CI security scans/locks, restricted DB grants, production secrets management, broader breach-corpus maintenance and MFA recovery remain outstanding.
 

@@ -93,9 +93,11 @@ def create_negotiation(db,body):
     return save(db,negotiation)
 
 
-def list_messages(db,nid,*,limit=100,offset=0):
+def list_messages(db,nid,*,limit=100,offset=0,order='asc'):
     require(db,Negotiation,nid)
-    return rows(db,Message,Message.negotiation_id==nid,limit=limit,offset=offset)
+    return list(db.scalars(select(Message).where(Message.negotiation_id==nid)
+                          .order_by(Message.id.desc() if order=='desc' else Message.id)
+                          .limit(limit).offset(offset)))
 
 
 def send_message(db,nid,body):

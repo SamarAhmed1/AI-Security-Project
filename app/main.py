@@ -27,7 +27,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title='Digital Bazaar - INSECURE LOCAL DEVELOPMENT ONLY',
-    version='0.5.0',
+    version='0.6.0',
     lifespan=lifespan,
     description=(
         'Local synthetic-data backend with cookie sessions and human role/ownership checks. '

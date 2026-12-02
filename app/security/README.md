@@ -1,4 +1,4 @@
-﻿# Security implementation scope
+# Security implementation scope
 
 Phase 3 implements password sessions for buyers; TOTP for seller/admin/finance; five-minute seller step-up; CSRF, role and ownership checks; 30-minute idle/12-hour absolute sessions; 15-minute cookie rotation; account/IP attempt limits; private notices; offline breached-password rejection with a small starter corpus.
 
@@ -6,4 +6,6 @@ Phase 4 adds separate harness/MCP identities, backend-signed 15-minute scoped cr
 
 Phase 5 adds deterministic pricing/ladder, same-seller bundles, shipping/hold limits, single-use five-minute backend confirmation, cumulative buyer/seller/day finance approval, serialized atomic writes, idempotency, stock/version invariants, takeover, finance-approved mock refunds, scoped pauses/revocation, public listing projection and database-triggered hash-chained audit. HMAC row hashes avoid disclosing reserves. Actor context includes session/step-up references. Unexpected/open-negotiation writes alert the seller. SQL update/delete of entries is blocked; database-owner tampering remains outside this guarantee.
 
-Real agent/MCP/RAG/vision integration, output validation, safe rendering/email sinks and inference token controls remain phase 7. The local backend owns its schema for migrations: deployment needs restricted database roles/write grants, immutable external audit, TLS, secrets management, automated key/corpus maintenance, MFA recovery and CI evidence. Notifications, payments and refunds are mocks. Real payments additionally require provider idempotency and reconciliation because database rollback cannot reverse a remote charge. This is not the finished deployed capstone.
+Phase 6 provides human role workspaces using same-origin cookies, CSRF and idempotent commands. Agent/service credentials never enter the browser. Messages, proposals and audit details render as text; financial review uses backend-stored terms. Private data is not cached, account changes discard workspaces, and authenticated failures return to sign-in. Seller write buttons reflect step-up freshness while backend permissions remain authoritative. Same-input retries retain command keys during the workspace session.
+
+Real agent/MCP/RAG/vision integration, model-output validation, email sinks and inference token controls remain phase 7. The local backend owns its schema for migrations: deployment needs restricted database roles/write grants, immutable external audit, TLS, secrets management, automated key/corpus maintenance, MFA recovery and CI evidence. Notifications, payments and refunds are mocks. Real payments additionally require provider idempotency and reconciliation because database rollback cannot reverse a remote charge. This is not the finished deployed capstone.

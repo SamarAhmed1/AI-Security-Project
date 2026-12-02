@@ -252,6 +252,8 @@ def test_listing_proposal_requires_fresh_seller_approval(raw_client,database_eng
     assert c.post(P+f'/seller/listing-proposals/{pid}',json={'approved':True}).status_code==403
     human(c,database_engine,2)
     assert c.post(P+f'/seller/listing-proposals/{pid}',json={'approved':True}).status_code==200
+    assert c.get(P+'/seller/listing-proposals?limit=1&offset=0').json()[0]['id']==pid
+    assert c.get(P+'/seller/listing-proposals?limit=1&offset=1').json()==[]
     with Session(database_engine) as db:
         assert db.get(Listing,1).description=='Revised public description'
         assert db.get(Listing,1).price_cents==30000
@@ -282,6 +284,13 @@ def test_full_refund_requires_finance_and_restores_stock_once(raw_client,databas
     assert tool(c,envelope,f'/internal/offers/{oid}/tools/accept_deal').status_code==200
     human(c,database_engine,1)
     refund=c.post(P+f'/deals/{deal["id"]}/refunds',json={'reason':'cancelled_order'}).json()
+    assert c.get(P+f'/deals/{deal["id"]}/refunds').json()[0]['status']=='finance_pending'
+    human(c,database_engine,5)
+    assert c.get(P+f'/deals/{deal["id"]}/refunds').status_code==404
+    human(c,database_engine,3)
+    assert c.get(P+f'/deals/{deal["id"]}/refunds').status_code==403
+    human(c,database_engine,2)
+    assert c.get(P+f'/deals/{deal["id"]}/refunds').json()[0]['id']==refund['id']
     assert c.post(P+f'/finance/refunds/{refund["id"]}',json={'approved':True}).status_code==403
     human(c,database_engine,4)
     key='finance-refund-once'
@@ -444,7 +453,8 @@ def test_retrieval_pause_is_visible_to_harness(raw_client,database_engine):
 def test_seller_takeover_revokes_agent_and_preserves_buyer_consent(raw_client,database_engine):
     c=raw_client;nid=start(c,database_engine);message(c,database_engine,nid);envelope=claim(c)
     human(c,database_engine,2)
-    assert c.post(P+f'/seller/negotiations/{nid}/takeover').status_code==200
+    taken=c.post(P+f'/seller/negotiations/{nid}/takeover')
+    assert taken.status_code==200 and taken.json()['seller_taken_over'] is True
     assert c.post(P+f'/seller/negotiations/{nid}/messages',json={'content':'I can review this directly.'}).status_code==200
     oid=c.post(P+f'/seller/negotiations/{nid}/offers',json={'price_cents':27000}).json()['id']
     assert tool(c,envelope,f'/internal/negotiations/{nid}/tools/make_offer',{'price_cents':28500}).status_code==403

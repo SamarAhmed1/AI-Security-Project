@@ -91,3 +91,10 @@ def deal(did: int, user=Depends(access.deal_reader), db: Session = D):
 def refund(did: int,body: RefundIn,user=Depends(access.buyer),db: Session=D):
     access.deal(db,did,user)
     return workflow.request_refund(db,did,body)
+
+
+@router.get('/deals/{did}/refunds',response_model=list[RefundOut],tags=['Offers and deals'])
+def deal_refunds(did: int,user=Depends(access.deal_reader),db: Session=D):
+    from ..models import Refund
+    access.deal(db,did,user)
+    return workflow.rows(db,Refund,Refund.deal_id==did)

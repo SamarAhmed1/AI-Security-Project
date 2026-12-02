@@ -68,6 +68,9 @@ def test_negotiation_discovery_and_history(client):
     history=client.get(P+f'/negotiations/{first}/messages?limit=1&offset=1').json()
     assert len(history)==1 and history[0]['author']=='agent_mock'
     assert history[0]['created_at'].endswith('Z')
+    newest=client.get(P+f'/negotiations/{first}/messages?order=desc&limit=1').json()
+    assert len(newest)==1 and newest[0]['author']=='agent_mock'
+    assert client.get(P+f'/negotiations/{first}/messages?order=sideways').status_code==422
     assert client.get(P+f'/negotiations/{second}/messages').json()==[]
     assert client.post(P+f'/negotiations/{first}/messages',json={'content':'  '}).status_code==422
 

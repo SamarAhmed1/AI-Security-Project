@@ -11,7 +11,7 @@ from ..models import Negotiation
 from ..schemas import (
     EscalationIn, MessageIn, MessageOut, NegotiationIn, NegotiationOut,
     NegotiationQuery, OfferOut, PageParams, SellerNegotiationsQuery,
-    OfferIn, ProposalIn, ProposalOut, ApprovalIn,
+    OfferIn, ProposalIn, ProposalOut, ApprovalIn, MessageQuery,
 )
 from ..services import workflow, agent_tools
 
@@ -47,7 +47,7 @@ def negotiation(nid: int, user=Depends(access.participant), db: Session = D):
 
 
 @router.get('/negotiations/{nid}/messages', response_model=list[MessageOut], tags=['Negotiations'])
-def messages(nid: int, params: Page, user=Depends(access.participant), db: Session = D):
+def messages(nid: int, params: Annotated[MessageQuery, Query()], user=Depends(access.participant), db: Session = D):
     access.negotiation(db, nid, user)
     return workflow.list_messages(db, nid, **params.model_dump())
 
@@ -116,11 +116,11 @@ def seller_offer(nid: int,body: OfferIn,user=Depends(access.seller_writer),db: S
 
 
 @router.get('/seller/listing-proposals',response_model=list[ProposalOut],tags=['Seller'])
-def proposals(user=Depends(access.seller),db: Session=D):
+def proposals(params: Page,user=Depends(access.seller),db: Session=D):
     from sqlalchemy import select
     from ..models import Listing,ListingProposal
     return list(db.scalars(select(ListingProposal).join(Listing,ListingProposal.listing_id==Listing.id)
-                           .where(Listing.seller_id==user.id).order_by(ListingProposal.id).limit(100)))
+                           .where(Listing.seller_id==user.id).order_by(ListingProposal.id).limit(params.limit).offset(params.offset)))
 
 
 @router.post('/seller/listing-proposals/{pid}',response_model=ProposalOut,tags=['Seller'],dependencies=[Depends(write_context)])
