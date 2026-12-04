@@ -18,6 +18,7 @@ from .negotiations import router as negotiation_router
 from .offers import router as offer_router
 from .operations import router as operations_router
 from .agent import router as agent_router
+from .agent_output import router as agent_output_router
 
 router = APIRouter(prefix='/api/v1')
 D = Depends(db_session)
@@ -75,3 +76,4 @@ router.include_router(offer_router)
 router.include_router(operations_router)
 
 router.include_router(agent_router)
+router.include_router(agent_output_router)
