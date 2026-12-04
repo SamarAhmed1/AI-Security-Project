@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import jwt
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from ..database import db_session
-from ..models import AgentRun, Deal, Listing, Negotiation, Offer, SellerRule, now
-from ..security.agent_identity import check_service, service_secrets
+from ..models import AgentRun, Deal, Listing, Message, Negotiation, Offer, SellerRule, now
+from ..security import agent_identity as identity
+from ..security.agent_identity import check_service
 from ..security.authentication import digest, utc
 from ..security.output_safety import validate_buyer_reply
-from ..services.audit import fingerprint, record
+from ..services import policy_engine as policy
+from ..services.audit import fingerprint, lock_market, record
 
 router = APIRouter(prefix='/internal/agent', tags=['Harness output'])
 
@@ -37,6 +39,7 @@ class ValidateReplyIn(BaseModel):
 
 class ValidateReplyOut(BaseModel):
     text: str
+    message_id: int
 
 
 def _integer_scope(scope: ReplyScope) -> dict[str, int]:
@@ -55,7 +58,7 @@ def _verify_scope(db, token: str | None, scope: ReplyScope):
     values = _integer_scope(scope)
     try:
         claims = jwt.decode(
-            token[7:], service_secrets()['signing_key'], algorithms=['HS256'],
+            token[7:], identity.service_secrets()['signing_key'], algorithms=['HS256'],
             audience='bazaar-tools', issuer='digital-bazaar',
             options={'require': ['exp', 'iat', 'jti', 'sub', 'buyer_id', 'seller_id', 'listing_id', 'negotiation_id', 'tools']},
         )
@@ -82,14 +85,29 @@ def _verify_scope(db, token: str | None, scope: ReplyScope):
 def validate_reply(
     body: ValidateReplyIn,
     request: Request,
+    response: Response,
     authorization: str | None = Header(default=None),
     x_service_key: str | None = Header(default=None),
+    x_harness_key: str | None = Header(default=None),
     db=Depends(db_session),
 ):
-    """Validate model text before the harness returns it to a buyer."""
-    check_service(request, x_service_key, 'harness_key')
+    """Validate model text and publish it as the buyer-visible agent reply.
+
+    Validation and publication happen in one backend transaction, so unvalidated
+    model text can never be stored. Only the validated (or fixed fallback) text
+    is persisted, once per run: the run is completed in the same transaction, so
+    a replay or a second reply with the same credential is rejected.
+    """
+    response.headers['Cache-Control'] = 'no-store'
+    check_service(request, x_service_key or x_harness_key, 'harness_key')
+    lock_market(db)
     run, negotiation = _verify_scope(db, authorization, body.scope)
     request.state.audit_actor = {'kind': 'harness', 'run_id': run.id, 'negotiation_id': negotiation.id}
+    db.info['actor'] = request.state.audit_actor
+    # The run credential is revoked by takeover and pauses; recheck at commit anyway.
+    if (negotiation.seller_taken_over or policy.paused(db, negotiation)
+            or negotiation.state in ('completed', 'cancelled')):
+        raise HTTPException(409, 'Agent replies are not currently permitted')
 
     listing = db.get(Listing, negotiation.listing_id)
     offers = list(db.scalars(select(Offer).where(
@@ -113,15 +131,20 @@ def validate_reply(
         free_shipping=free_shipping,
         payment_completed=payment_completed,
     )
+    message = Message(negotiation_id=negotiation.id, author='agent', content=text)
+    db.add(message)
+    db.flush()
+    run.status = 'completed'
     record(
         db,
-        'agent_reply_validated',
+        'agent_reply_published',
         run_id=run.id,
         negotiation_id=negotiation.id,
         message_id=run.message_id,
+        published_message_id=message.id,
         status=result,
         input_hash=fingerprint(body.text),
         output_hash=fingerprint(text),
     )
     db.commit()
-    return {'text': text}
+    return {'text': text, 'message_id': message.id}
