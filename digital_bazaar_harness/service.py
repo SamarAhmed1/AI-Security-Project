@@ -26,16 +26,20 @@ class MCPDispatcher:
     def __init__(self,url,key): self.url=url; self.key=key
     def call(self,scope,name,arguments,call_id,timeout):
         async def execute():
+            # mcp==2.3.0 API (same pin as mcp_server): streamable_http_client + a
+            # pre-configured httpx client carrying the per-call headers.
             from mcp import ClientSession
-            from mcp.client.streamable_http import streamablehttp_client
+            from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
             headers={'Authorization':'Bearer '+scope.credential,'X-Service-Key':self.key,'X-Call-ID':call_id}
-            async with streamablehttp_client(self.url,headers=headers) as (read,write,_):
-                async with ClientSession(read,write) as session:
-                    await session.initialize()
-                    result=await session.call_tool(name,arguments)
-                    if result.isError: raise RuntimeError('MCP error')
-                    if result.structuredContent is None: raise ValueError('structured receipt required')
-                    return result.structuredContent
+            async with create_mcp_http_client(headers=headers) as http:
+                async with streamable_http_client(self.url,http_client=http,terminate_on_close=False) as (read,write):
+                    async with ClientSession(read,write) as session:
+                        await session.initialize()
+                        result=await session.call_tool(name,arguments)
+                        if getattr(result,'is_error',True): raise RuntimeError('MCP error')
+                        content=getattr(result,'structured_content',None)
+                        if content is None: raise ValueError('structured receipt required')
+                        return content
         async def bounded(): return await asyncio.wait_for(execute(),timeout=timeout)
         return asyncio.run(bounded())
 

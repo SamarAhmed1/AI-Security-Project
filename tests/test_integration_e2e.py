@@ -48,7 +48,7 @@ class BackendOverClient:
                                  'X-Service-Key': identity.service_secrets()['harness_key']})
         if r.status_code >= 400:
             raise RuntimeError(f'{path}: {r.status_code} {r.text}')
-        return r.json() if r.content else {}
+        return r.json()  # like BackendHTTP: every bridge response must be JSON
 
     def authorize(self, s): return self.request('authorize', s)
     def history(self, s): return self.request('history', s)['events']

@@ -1,2 +1,2 @@
 # Review and pin the MCP SDK in your team's dependency admission process.
-mcp
+mcp==2.3.0

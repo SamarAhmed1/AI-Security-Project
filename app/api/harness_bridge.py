@@ -195,7 +195,7 @@ def context(body: ContextIn, request: Request, response: Response, db=Depends(db
     return out
 
 
-@router.post('/audit', status_code=204)
+@router.post('/audit')
 def audit(body: AuditIn, request: Request, db=Depends(db_session),
           authorization: str | None = Header(default=None), x_service_key: str | None = Header(default=None),
           x_harness_key: str | None = Header(default=None)):
@@ -209,7 +209,7 @@ def audit(body: AuditIn, request: Request, db=Depends(db_session),
            manifest_hash=fingerprint(manifest),
            rag_chunks=[c.get('chunk_id') for c in manifest.get('rag', {}).get('chunks', []) if isinstance(c, dict)][:10])
     db.commit()
-    return Response(status_code=204)
+    return {}  # harness BackendHTTP always JSON-decodes the body
 
 
 @router.post('/escalate-only')

@@ -85,8 +85,23 @@ function Conversations({ ctx, listings, starting, clearStarting }: { ctx: Contex
   useEffect(() => { if (starting) setListingId(starting.id) }, [starting])
   const inbox = useResource<Negotiation[]>(paged('/negotiations', page), ctx.revision, ctx.expired)
   const conversation = useResource<Negotiation>(selected ? `/negotiations/${selected}` : null, ctx.revision, ctx.expired)
-  const messages = useResource<ChatMessage[]>(selected ? paged(`/negotiations/${selected}/messages?order=desc`, messagePage) : null, ctx.revision, ctx.expired)
-  const offers = useResource<Offer[]>(selected ? paged(`/negotiations/${selected}/offers`, offerPage) : null, ctx.revision, ctx.expired)
+  // The real agent replies asynchronously (harness -> validate-reply), so while the
+  // newest message is the buyer's we check every 3 s and reload once a reply lands.
+  const [arrivals, setArrivals] = useState(0)
+  const live = ctx.revision * 10000 + arrivals
+  const messages = useResource<ChatMessage[]>(selected ? paged(`/negotiations/${selected}/messages?order=desc`, messagePage) : null, live, ctx.expired)
+  const offers = useResource<Offer[]>(selected ? paged(`/negotiations/${selected}/offers`, offerPage) : null, live, ctx.expired)
+  const newest = messagePage === 0 ? messages.data?.[0] : undefined
+  useEffect(() => {
+    if (!selected || !newest || newest.author !== 'buyer') return
+    const controller = new AbortController()
+    const timer = window.setInterval(() => {
+      apiRead<ChatMessage[]>(`/negotiations/${selected}/messages?order=desc&limit=1`, controller.signal)
+        .then(latest => { if (latest[0] && latest[0].id !== newest.id) setArrivals(value => value + 1) })
+        .catch(() => undefined)
+    }, 3000)
+    return () => { controller.abort(); clearInterval(timer) }
+  }, [selected, newest])
   const current = conversation.data
   const open = current && ['qa', 'negotiating', 'offer_open', 'escalated'].includes(current.state)
   const canCancel = current && [...['qa', 'negotiating', 'offer_open', 'escalated'], 'closing', 'finance_pending'].includes(current.state)
@@ -117,7 +132,7 @@ function Conversations({ ctx, listings, starting, clearStarting }: { ctx: Contex
             </div>
           </div>
           <ResourceState resource={messages}><ol className="transcript" aria-label="Conversation messages">{messages.data?.slice().reverse().map(message => <li key={message.id} className={`message message-${message.author}`}>
-            <div><strong>{message.author === 'agent_mock' ? 'Agent · demo placeholder' : title(message.author)}</strong><time dateTime={message.created_at}>{date(message.created_at)}</time></div><p>{message.content}</p>
+            <div><strong>{message.author === 'agent_mock' ? 'Agent · demo placeholder' : message.author === 'agent' ? 'Seller’s agent' : title(message.author)}</strong><time dateTime={message.created_at}>{date(message.created_at)}</time></div><p>{message.content}</p>
           </li>)}</ol>{messages.data?.length === 0 && <Empty>No messages yet.</Empty>}<Pager page={messagePage} count={messages.data?.length || 0} setPage={setMessagePage} messages /></ResourceState>
           {open && (buyer || current.seller_taken_over) && <form className="message-form" onSubmit={event => { event.preventDefault(); setComposeError(''); const content = draft.trim(); if (!content) { setComposeError('Write a message first.'); return }
             void ctx.run<ChatMessage>(`${buyer ? '' : '/seller'}/negotiations/${selected}/messages`, 'POST', { content }, 'Message sent.').then(value => { if (value) { setDraft(''); setMessagePage(0) } })
