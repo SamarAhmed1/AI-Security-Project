@@ -11,6 +11,7 @@ from ..models import (AgentRun, BuyerConfirmation, Deal, Hold, InventoryReservat
                       Refund, SecurityNotice, Settings, User, now)
 from ..security.authentication import digest, utc
 from ..security.agent_identity import confirmation_token, validate_confirmation
+from ..security.r5_output_sinks import build_escalation_request, build_payment_request, build_shipping_request
 from .audit import actor_context, fingerprint, lock_market, record
 from . import policy_engine as policy
 
@@ -47,9 +48,9 @@ def save(db,item):
     return item
 
 
-def call_integration(action,*args):
+def call_integration(action,*args,**kwargs):
     try:
-        return action(*args)
+        return action(*args,**kwargs)
     except (RuntimeError,ConnectionError,TimeoutError):
         raise HTTPException(502,'Integration unavailable; no transaction was committed.') from None
 
@@ -352,8 +353,12 @@ def pay_deal(db,did):
     consent=db.get(BuyerConfirmation,offer.id)
     policy.require(consent is not None and consent.consumed_at is not None and deal.terms_hash==consent.terms_hash)
     policy.require(offer.status=='accepted' and negotiation.state=='payment_pending')
-    status=call_integration(ports.payment.escrow,deal.id,deal.price_cents)
+    payment_request = build_payment_request(deal.id, deal.price_cents)
+    status=call_integration(ports.payment.escrow, payment_request['deal_id'], payment_request['amount_cents'])
     ensure(status=='mock_escrowed','Mock payment failed')
+    shipping_request = build_shipping_request(deal.id, offer.listing_ids, offer.shipping)
+    shipping_status = call_integration(ports.shipping.create_shipment, shipping_request['deal_id'], shipping_request['listing_ids'], shipping_request['shipping'])
+    ensure(shipping_status=='mock_shipment_created','Mock shipping failed')
     actor_context(db,'deal')
     for item in listings:
         item.stock-=1;item.version+=1
@@ -371,7 +376,14 @@ def escalate(db,nid,body):
     policy.require(negotiation.state in (*OPEN_NEGOTIATION_STATES,'closing','escalated'))
     rate_limit(db,f'notification:{negotiation.seller_id}',3,3600)
     # Fixed contact/issue; no caller-selected recipient or free notification body.
-    call_integration(ports.notifications.escalation,negotiation.seller_id,nid)
+    buyer_message = db.scalar(select(Message).where(
+        Message.negotiation_id == nid, Message.author == 'buyer'
+    ).order_by(Message.id.desc()))
+    notification_request = build_escalation_request(
+        seller_id=negotiation.seller_id, negotiation_id=nid, issue=body.issue,
+        excerpt=buyer_message.content if buyer_message else '',
+    )
+    call_integration(ports.notifications.escalation, notification_request)
     negotiation.state='escalated';close_open_offers(db,nid,'cancelled',include_confirmed=True);revoke_runs(db,nid)
     db.add(SecurityNotice(user_id=negotiation.seller_id,message='A buyer negotiation needs your review.'))
     record(db,'escalation',negotiation_id=nid,issue=body.issue)

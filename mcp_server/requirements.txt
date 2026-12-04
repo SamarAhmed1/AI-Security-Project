@@ -1,0 +1,4 @@
+# Pinned to the version in the M1 supply-chain inventory (SC-13).
+# The platform owner moves these into uv.lock with hashes (--require-hashes).
+mcp==2.3.0
+uvicorn
