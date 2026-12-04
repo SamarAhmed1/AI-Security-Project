@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, JSON, String, Text, func, text
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, JSON, LargeBinary, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -229,3 +229,34 @@ class Refund(CreatedRecord, Base):
     reason: Mapped[str] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(20), default='finance_pending')
     approved_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'))
+
+
+class MarketplacePolicy(CreatedRecord, Base):
+    """Admin-authored marketplace policy text (trusted RAG source)."""
+    __tablename__ = 'marketplace_policies'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    section: Mapped[str] = mapped_column(String(80), unique=True)
+    title: Mapped[str] = mapped_column(String(150))
+    body: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(default=1)
+
+
+class RagChunk(CreatedRecord, Base):
+    """One retrievable chunk (D3). Raw seller text never leaves this table;
+    the agent only ever sees `fields`, the quarantined extraction."""
+    __tablename__ = 'rag_chunks'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_type: Mapped[str] = mapped_column(String(30))
+    source_ref: Mapped[str] = mapped_column(String(80))
+    trust: Mapped[str] = mapped_column(String(30))
+    listing_id: Mapped[int | None] = mapped_column(ForeignKey('listings.id'), index=True)
+    seller_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'), index=True)
+    listing_version: Mapped[int | None]
+    policy_id: Mapped[int | None] = mapped_column(ForeignKey('marketplace_policies.id'))
+    content: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    fields: Mapped[dict] = mapped_column(JSON)
+    flagged: Mapped[bool] = mapped_column(default=False)
+    flags: Mapped[list] = mapped_column(JSON)
+    embedding: Mapped[bytes] = mapped_column(LargeBinary)
+    embedding_model: Mapped[str] = mapped_column(String(120))

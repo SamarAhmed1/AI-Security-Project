@@ -12,6 +12,7 @@ from .api.auth import router as auth_router
 from .security.agent_identity import service_secrets
 from .services.audit import record as audit_record
 from .services.audit import lock_market
+from .rag.runtime import configure_from_env as configure_rag_from_env
 import hashlib
 
 
@@ -22,6 +23,7 @@ async def lifespan(app):
     with Session() as db:
         seed_demo_data(db)
         provision_demo_accounts(db)
+    configure_rag_from_env(Session)  # RAG_ENABLED=1 swaps MockIngestion for the real pipeline
     yield
 
 
