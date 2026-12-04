@@ -1,0 +1,4 @@
+# Only needed for RAG_EMBEDDER=minilm (pulls in torch, ~1-2 GB). Tests use the hash embedder.
+-r requirements.txt
+sentence-transformers==6.3.0
+huggingface_hub==2.5.0
