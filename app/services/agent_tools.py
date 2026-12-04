@@ -60,6 +60,8 @@ def claim(db):
                              'seller_id':negotiation.seller_id,'listing_id':item.id,'state':negotiation.state,
                              'public_listings':public,'messages':messages,'next_counter_cents':next_counter,
                              'retrieval_allowed':not db.get(Settings,1).retrieval_paused,
+                             'trigger':run.trigger,'message_id':run.message_id,
+                             'buyer_message':(db.get(Message,run.message_id).content[:2000] if run.message_id else None),
                              'allowed_tools':run.allowed_tools,'credential_is_not_model_context':True}}
         record(db,'agent_run_claimed',run_id=run.id,negotiation_id=negotiation.id,message_id=run.message_id,
                credential_hash=run.credential_hash,context_hash=fingerprint(envelope['context']),policy_version='phase5-v1')

@@ -27,6 +27,15 @@ class MockAgent:
         return 'Development placeholder: agent is not connected.'
 
 
+class QueuedAgent:
+    """Real agent (AGENT_MODE=harness): the buyer message only queues an AgentRun.
+
+    The harness claims it from /internal/agent-runs/claim and publishes the reply
+    through /internal/agent/validate-reply, so there is no synchronous reply."""
+    def reply(self, negotiation_id, message):
+        return None
+
+
 class MockIngestion:
     def listing_changed(self, listing_id, version):
         pass

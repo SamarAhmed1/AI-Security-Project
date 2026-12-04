@@ -260,3 +260,16 @@ class RagChunk(CreatedRecord, Base):
     flags: Mapped[list] = mapped_column(JSON)
     embedding: Mapped[bytes] = mapped_column(LargeBinary)
     embedding_model: Mapped[str] = mapped_column(String(120))
+
+
+class AgentHistoryEvent(CreatedRecord, Base):
+    """Per-negotiation agent memory (M1: buyer turns and tool receipts only).
+
+    Never holds retrieval results, raw tool output, model reasoning or credentials;
+    the bridge validates every event's shape before storing it."""
+    __tablename__ = 'agent_history_events'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    negotiation_id: Mapped[int] = mapped_column(ForeignKey('negotiations.id'), index=True)
+    run_id: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(20))
+    payload: Mapped[dict] = mapped_column(JSON)

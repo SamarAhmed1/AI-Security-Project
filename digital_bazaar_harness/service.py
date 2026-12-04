@@ -39,9 +39,54 @@ class MCPDispatcher:
         async def bounded(): return await asyncio.wait_for(execute(),timeout=timeout)
         return asyncio.run(bounded())
 
+FALLBACK = 'I could not complete that just now. The seller can review this conversation.'
+
+class Poller:
+    """Pull work from the backend's run queue (/internal/agent-runs/claim).
+
+    The backend never calls the harness inside a buyer request (that would hold
+    the market lock for a whole agent turn). Begin-negotiation runs carry no
+    buyer text, so they are completed without a model call."""
+    def __init__(self, agent, backend_url, key, post=None):
+        self.agent, self.url, self.key = agent, backend_url.rstrip('/'), key
+        self.post = post or self._post
+    def _post(self, path):
+        req = Request(self.url + path, b'', {'X-Harness-Key': self.key, 'Content-Type': 'application/json'})
+        with urlopen(req, timeout=10) as r:
+            raw = r.read(131073)
+            return r.status, (json.loads(raw) if raw else None)
+    def once(self):
+        status, env = self.post('/internal/agent-runs/claim')
+        if status == 204 or not env: return None
+        ctx = env['context']
+        scope = Scope(buyer_id=str(ctx['buyer_id']), listing_id=str(ctx['listing_id']), seller_id=str(ctx['seller_id']),
+                      negotiation_id=str(ctx['negotiation_id']), run_id=env['run_id'],
+                      message_id=str(ctx.get('message_id') or 0), credential=env['credential'])
+        result = {'status': 'no_buyer_message'}
+        try:
+            if ctx.get('buyer_message'):
+                result = self.agent.run(scope, ctx['buyer_message'])
+                if result.get('status') != 'completed':
+                    self.agent.backend.validate_reply(scope, FALLBACK)
+        except Exception:
+            result = {'status': 'error'}
+        finally:
+            self.post(f"/internal/agent-runs/{env['run_id']}/complete")
+        return result
+    def forever(self, interval=1.0):
+        import time
+        while True:
+            try:
+                if self.once() is None: time.sleep(interval)
+            except Exception:
+                time.sleep(interval * 5)
+
 def main():
     key=os.environ['HARNESS_SERVICE_KEY']
     agent=Harness(BackendHTTP(os.environ['BACKEND_URL'],key),MCPDispatcher(os.environ['MCP_URL'],os.environ['MCP_SERVICE_KEY']),Ollama(os.environ['OLLAMA_MODEL'],os.environ.get('OLLAMA_HOST','http://ollama:11434')))
+    if os.environ.get('HARNESS_MODE', 'poll') == 'poll':
+        import threading
+        threading.Thread(target=Poller(agent, os.environ['BACKEND_URL'], key).forever, daemon=True).start()
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
         def do_POST(self):

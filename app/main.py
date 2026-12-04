@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -12,6 +13,7 @@ from .api.auth import router as auth_router
 from .security.agent_identity import service_secrets
 from .services.audit import record as audit_record
 from .services.audit import lock_market
+from .integrations import ports
 from .rag.runtime import configure_from_env as configure_rag_from_env
 import hashlib
 
@@ -24,6 +26,8 @@ async def lifespan(app):
         seed_demo_data(db)
         provision_demo_accounts(db)
     configure_rag_from_env(Session)  # RAG_ENABLED=1 swaps MockIngestion for the real pipeline
+    if os.getenv('AGENT_MODE') == 'harness':  # buyer messages queue runs for the real harness
+        ports.agent = ports.QueuedAgent()
     yield
 
 

@@ -19,6 +19,7 @@ from .offers import router as offer_router
 from .operations import router as operations_router
 from .agent import router as agent_router
 from .agent_output import router as agent_output_router
+from .harness_bridge import router as harness_bridge_router
 
 router = APIRouter(prefix='/api/v1')
 D = Depends(db_session)
@@ -77,3 +78,4 @@ router.include_router(operations_router)
 
 router.include_router(agent_router)
 router.include_router(agent_output_router)
+router.include_router(harness_bridge_router)

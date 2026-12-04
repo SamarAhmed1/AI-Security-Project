@@ -118,6 +118,8 @@ def send_message(db,nid,body):
     else:
         reply=call_integration(ports.agent.reply,nid,body.content)
         queue_run(db,negotiation,'buyer_message',message.id)
+        if reply is None:  # real harness: the reply is published asynchronously
+            return save(db,message)
     return save(db,Message(negotiation_id=nid,author='agent_mock',content=reply))
 
 
