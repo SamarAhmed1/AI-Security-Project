@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select, text
 
 from ..database import db_session
-from ..models import AgentHistoryEvent, AgentRun, Listing, SecurityNotice, SellerRule, Settings
+from ..models import AgentHistoryEvent, AgentRun, Listing, Message, SecurityNotice, SellerRule, Settings
 from ..rag.context import build_reference
 from ..security.agent_identity import TOOLS_BY_STATE, check_service
 from ..services import policy_engine as policy
@@ -177,10 +177,14 @@ def context(body: ContextIn, request: Request, response: Response, db=Depends(db
     item = db.get(Listing, negotiation.listing_id)
     rule = db.get(SellerRule, item.id) if item else None
     verdicts = policy.budget(db, negotiation).verdicts
-    ladder = [(item.price_cents * percent + 99) // 100 for percent in (100, 95, 90, 85, 80)] if item else []
-    step = ladder[min(verdicts, 4)] if ladder else None
-    next_counter = step if rule and step and step >= policy.effective_minimum(item, rule) else None
-    decisions = {'next_counter_cents': next_counter, 'free_shipping_allowed': bool(rule and rule.free_shipping)}
+    next_counter = policy.next_counter(item, rule, verdicts) if item and rule else None
+    # The buyer's own price, parsed from the stored message that queued this run, when it
+    # already meets the next counter: the agent offers it instead of countering lower.
+    trigger = db.get(Message, run.message_id) if run.message_id else None
+    accept = (policy.acceptable_bid(item, rule, verdicts, trigger.content, policy.open_offer_price(db, negotiation))
+              if item and rule and trigger is not None and trigger.author == 'buyer' else None)
+    decisions = {'next_counter_cents': next_counter, 'accept_buyer_price_cents': accept,
+                 'free_shipping_allowed': bool(rule and rule.free_shipping)}
     retrieval = build_reference(db, listing_id=negotiation.listing_id, seller_id=negotiation.seller_id,
                                 buyer_message=body.buyer_message, negotiation_id=negotiation.id)
     manifest = {**retrieval['manifest'], 'run_id': run.id, 'listing_version': item.version if item else None,

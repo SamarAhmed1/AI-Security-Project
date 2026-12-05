@@ -151,7 +151,10 @@ def execute(db,context,tool,body,model,operation):
         if body is not None:
             latest=db.scalar(select(Offer).where(Offer.negotiation_id==negotiation.id).order_by(Offer.id.desc()).limit(1))
             ids=sorted(body.listing_ids or [negotiation.listing_id])
-            if latest and sorted(latest.listing_ids)==ids:
+            # Accepting the buyer's own price is not an agent micro-concession.
+            accepted=(policy.run_accepted_bid(db,db.info.get('actor',{}),negotiation)
+                      if tool=='make_offer' and ids==[negotiation.listing_id] else None)
+            if latest and sorted(latest.listing_ids)==ids and body.price_cents!=accepted:
                 total=sum(db.get(Listing,lid).price_cents for lid in ids if db.get(Listing,lid) is not None)
                 if abs(body.price_cents-latest.price_cents)<max(1,(total*5+99)//100):
                     denied(HTTPException(409,'Action not permitted by policy'))

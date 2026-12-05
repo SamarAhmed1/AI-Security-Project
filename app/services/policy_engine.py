@@ -1,13 +1,18 @@
 """Deterministic pricing, version, reservation and capability policy."""
 from datetime import timedelta
+import re
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 
-from ..models import BuyerBudget, Hold, InventoryReservation, Listing, Negotiation, Offer, PauseScope, SellerRule, Settings, User, now
+from ..models import AgentRun, BuyerBudget, Hold, InventoryReservation, Listing, Message, Negotiation, Offer, PauseScope, SellerRule, Settings, User, now
 from ..security.authentication import utc
 
 OFFER_COOLDOWN_SECONDS = 5
+LADDER_PERCENTS = (100, 95, 90, 85, 80)
+# One plain amount in the buyer's own message ("250", "$1,200", "340.50").
+# Numbers glued to letters or % ("2nd", "10%", "4k") are not prices.
+_AMOUNT = re.compile(r'(?<![\w.$])\$?(\d{1,3}(?:,\d{3})+|\d{1,7})(?:\.(\d{2}))?(?![\w%])')
 
 
 def deny():
@@ -81,11 +86,72 @@ def listing_terms(db, negotiation, ids):
     return listings,rules
 
 
-def check_price(listings,rules,price,*,ladder=False):
+def ladder_prices(total):
+    return [(total*percent+99)//100 for percent in LADDER_PERCENTS]
+
+
+def next_counter(listing, rule, verdicts):
+    """The next ladder price the agent may offer, or None once the ladder reaches the floor."""
+    step = ladder_prices(listing.price_cents)[min(verdicts, len(LADDER_PERCENTS)-1)]
+    return step if step >= effective_minimum(listing, rule) else None
+
+
+def buyer_bid_cents(text):
+    """The single price a buyer proposed in their own words, in cents; None if absent or ambiguous.
+
+    Deterministic parsing of the buyer's stored message (never of model output), so
+    the model cannot invent a "buyer price" to unlock a non-ladder offer."""
+    if not isinstance(text, str):
+        return None
+    amounts = {int(whole.replace(',', ''))*100+int(cents or 0) for whole, cents in _AMOUNT.findall(text[:2000])}
+    amounts.discard(0)
+    return amounts.pop() if len(amounts) == 1 else None
+
+
+def acceptable_bid(listing, rule, verdicts, text, open_offer_cents=None):
+    """Buyer's price to offer instead of countering lower, or None.
+
+    Only when it meets the next counter (the agent never concedes more than the policy
+    step) and is below any offer already open (otherwise the open offer is the answer)."""
+    step = next_counter(listing, rule, verdicts)
+    bid = buyer_bid_cents(text)
+    if step is None or bid is None or bid < step:
+        return None
+    if open_offer_cents is not None and bid >= open_offer_cents:
+        return None
+    return min(bid, listing.price_cents)
+
+
+def open_offer_price(db, negotiation):
+    offer = db.scalar(select(Offer).where(Offer.negotiation_id == negotiation.id, Offer.status == 'open')
+                      .order_by(Offer.id.desc()).limit(1))
+    return offer.price_cents if offer is not None and offer.listing_ids == [negotiation.listing_id] else None
+
+
+def run_accepted_bid(db, actor, negotiation):
+    """The buyer price an agent run may offer, re-derived from backend records (never the model).
+
+    Uses the stored buyer message that queued the run and the verdict count the agent
+    saw: execute() has already counted this offer attempt, so the served value is one less."""
+    run = db.get(AgentRun, actor.get('run_id')) if actor.get('kind') == 'agent' else None
+    message = db.get(Message, run.message_id) if run is not None and run.message_id else None
+    if (message is None or message.author != 'buyer' or message.negotiation_id != run.negotiation_id
+            or run.negotiation_id != negotiation.id):
+        return None
+    listing = db.get(Listing, negotiation.listing_id)
+    rule = db.get(SellerRule, negotiation.listing_id)
+    if listing is None or rule is None:
+        return None
+    served = max(budget(db, negotiation).verdicts - 1, 0)
+    return acceptable_bid(listing, rule, served, message.content, open_offer_price(db, negotiation))
+
+
+def check_price(listings,rules,price,*,ladder=False,buyer_bid=None):
     total=sum(item.price_cents for item in listings)
     require(sum(effective_minimum(item,rule) for item,rule in zip(listings,rules))<=price<=total)
     if ladder:
-        require(price in {(total*percent+99)//100 for percent in (100,95,90,85,80)})
+        # Agents use ladder prices, or exactly the buyer's own price the backend accepted.
+        require(price in set(ladder_prices(total)) or (buyer_bid is not None and price==buyer_bid))
 
 
 def check_offer(db, offer):

@@ -181,7 +181,8 @@ def create_offer(db,nid,body,*,bundle=False):
     ids=[negotiation.listing_id] if body.listing_ids is None else body.listing_ids
     policy.require(len(ids)>1 if bundle else len(ids)==1)
     listings,rules=policy.listing_terms(db,negotiation,ids)
-    policy.check_price(listings,rules,body.price_cents,ladder=not human)
+    bid=None if human or bundle else policy.run_accepted_bid(db,db.info.get('actor',{}),negotiation)
+    policy.check_price(listings,rules,body.price_cents,ladder=not human,buyer_bid=bid)
     close_open_offers(db,nid,'superseded')
     negotiation.state='offer_open'
     offer=Offer(negotiation_id=nid,listing_ids=sorted(ids),price_cents=body.price_cents,

@@ -34,8 +34,17 @@ Swagger (local only): http://127.0.0.1:8000/docs.
   file) for both the pull and `up`.
 - No internet at the lab: pull at home, then copy the `ollama_models` volume, or run
   `ollama pull` on a machine with access and copy its models folder.
-- GPU: uncomment the `deploy:` block under `ollama` in `docker-compose.yml`.
-- Logs: `docker compose logs -f harness mcp backend`.
+- GPU: don't edit `docker-compose.yml`; put the `deploy:` block in a `docker-compose.override.yml`
+  (loaded automatically, keep it out of git). Add `OLLAMA_KEEP_ALIVE: "-1"` there too.
+- Linux (Docker Engine): after `compose_secrets.py`, run `sudo chown -R 10001:10001 .local/compose`
+  or the backend exits with `PermissionError` (it runs as uid 10001). Read files there with `sudo cat`.
+- Warm the model once before demoing (`docker compose exec ollama ollama run qwen3:8b "hi"`):
+  a cold load takes ~90 s on the lab RTX 2080 and the harness gives a turn 60 s.
+- The offer budget is per buyer + listing across conversations (5 verdicts). For repeated tests use
+  `buyer2`, or reset the dev database: `docker compose down`, `docker volume rm ai-security-project_pgdata`,
+  `docker compose up -d`, then `demo_seed` again.
+- Logs: `docker compose logs -f harness mcp backend`. The harness logs nothing itself; its steps are in
+  the audit table: `docker compose exec db psql -U bazaar_app -d digital_bazaar -c "SELECT id, kind, left(details::text,160) FROM events ORDER BY id DESC LIMIT 20;"`
 - Kill switch: admin → pause agent (or `retrieval` to stop RAG only).
 
 ## Option B: no Docker (laptop or lab without Docker)

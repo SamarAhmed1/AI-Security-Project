@@ -7,7 +7,7 @@ FROM python:3.12-slim
 RUN useradd --create-home --uid 10001 mcp
 WORKDIR /app
 COPY mcp_server/requirements.txt mcp_server/requirements.txt
-RUN pip install --no-cache-dir -r mcp_server/requirements.txt
+RUN pip install --no-cache-dir --timeout 60 --retries 10 -r mcp_server/requirements.txt
 COPY mcp_server/ mcp_server/
 
 USER mcp

@@ -6,8 +6,8 @@ WORKDIR /app
 COPY requirements.txt requirements-rag.txt ./
 # INSTALL_RAG_MODEL=true adds sentence-transformers/torch (~1-2 GB) for RAG_EMBEDDER=minilm.
 ARG INSTALL_RAG_MODEL=false
-RUN pip install --no-cache-dir -r requirements.txt \
- && if [ "$INSTALL_RAG_MODEL" = "true" ]; then pip install --no-cache-dir -r requirements-rag.txt; fi
+RUN pip install --no-cache-dir --timeout 60 --retries 10 -r requirements.txt \
+ && if [ "$INSTALL_RAG_MODEL" = "true" ]; then pip install --no-cache-dir --timeout 60 --retries 10 -r requirements-rag.txt; fi
 COPY alembic.ini ./
 COPY migrations migrations
 COPY app app
