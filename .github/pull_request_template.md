@@ -8,7 +8,7 @@
 - [ ] Tests added or updated for any control change (threat ID in the test name or docstring)
 - [ ] No secrets, `.env`, `.local/` or `docker-compose.override.yml` in the diff
 
-## New dependency? (admission rule, brief section 5.5 Part B)
+## New dependency? (admission rule, brief section 5.5 Part B; see docs/dependencies.md)
 
 Fill this in for every new package, image, model, action or MCP server, especially one an AI assistant suggested:
 

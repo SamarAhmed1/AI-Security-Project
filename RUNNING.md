@@ -42,7 +42,8 @@ Open http://localhost:8080. Demo passwords: `.local/compose/demo-accounts.json`.
 Swagger (local only): http://127.0.0.1:8000/docs.
 
 - Smaller model: set `OLLAMA_MODEL=qwen3:1.7b` (env var or a `.env` next to the compose
-  file) for both the pull and `up`.
+  file) for both the pull and `up`. Also set `OLLAMA_MODEL_ID` to that model's reviewed
+  ID: the pull check deliberately rejects a model that differs from the expected one.
 - No internet at the lab: pull at home, then copy the `ollama_models` volume, or run
   `ollama pull` on a machine with access and copy its models folder.
 - GPU: don't edit `docker-compose.yml`; put the `deploy:` block in a `docker-compose.override.yml`
@@ -155,9 +156,9 @@ over HTTP (skipped if the `mcp` package is not installed).
   Seller titles are omitted from agent projections; the public buyer/seller listing UI is unchanged.
   Extracted facts are still untrusted. Screening is a model-level mitigation, not a proof against
   injection or factual errors. With `RAG_EXTRACTOR=none`, only the legacy sanitizer is applied.
-- The inherited CI pinning gate is not green: image digests, hashed requirements and complete
-  model hashes still need the supply-chain work on the CI branch. These R8/R9 changes do not
-  weaken or suppress that gate. See `docs/r8-r9-review.md` for validation scope.
+- CI pinning is not green: hashed service locks are now included, but image digests
+  and complete model hashes remain outstanding. No findings are suppressed.
+  See `docs/r8-r9-review.md` for validation scope and `docs/dependencies.md` for locks.
 
 - The harness gives a whole buyer turn 60 s. A CPU-only 8B model can exceed that; the
   buyer then gets the fixed fallback reply. Use a GPU or a smaller model.

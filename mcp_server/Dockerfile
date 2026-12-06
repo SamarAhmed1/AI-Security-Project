@@ -1,13 +1,13 @@
 # MCP server container. Build from the repo root:
 #   docker build -f mcp_server/Dockerfile -t digital-bazaar/mcp-server .
-# TODO(platform): replace the tag with the pinned digest from SC-07
-#   (python:3.12-slim@sha256:...) and install from a hash-locked uv.lock.
-FROM python:3.12-slim
+# Python 3.13 like the backend and harness (the lockfile is resolved for 3.13).
+# Digest pin: run scripts/pin_images.py on a machine with Docker.
+FROM python:3.13-slim
 
 RUN useradd --create-home --uid 10001 mcp
 WORKDIR /app
-COPY mcp_server/requirements.txt mcp_server/requirements.txt
-RUN pip install --no-cache-dir --timeout 60 --retries 10 -r mcp_server/requirements.txt
+COPY mcp_server/requirements.lock mcp_server/requirements.lock
+RUN pip install --no-cache-dir --timeout 60 --retries 10 --require-hashes --only-binary=:all: -r mcp_server/requirements.lock
 COPY mcp_server/ mcp_server/
 
 USER mcp

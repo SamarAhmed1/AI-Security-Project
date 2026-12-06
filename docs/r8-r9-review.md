@@ -49,14 +49,50 @@ finance and capability checks remain independent enforcement boundaries.
 
 Raw local test/gate/canary reports are ignored under `.local/review/`.
 
-## Existing CI blockers
+## Original CI blockers
 
-The base branch's pinning gate reports 16 findings. The corrected requirements
-parser reports 17: it additionally detects that the existing optional
-`requirements-rag.txt` is installed in an image without hashes. No new unpinned
-dependency or image is introduced, and no findings are suppressed.
+At the original R8/R9 import, the base branch's pinning gate reported 16 findings.
+The corrected requirements parser reported 17: it additionally detected the optional
+`requirements-rag.txt` being installed in an image without hashes. No findings
+were suppressed in that commit. The current M2 follow-up is recorded below.
 
 Image digests, hashed requirements and full model pins still need the separate
 supply-chain remediation work. This branch is not a claim of green security CI.
 The image and dependency scanning jobs must also be evaluated on a real CI run
 before treating the resulting integration build as accepted.
+
+## M2 lockfile follow-up
+
+The later `m2_changes.zip` was applied as an incremental change. Its repeated
+R8/R9 source files did not replace the hardened versions above.
+
+- Backend, optional RAG and MCP hash locks are included; the existing harness
+  lock is retained. Python service images require hashes and wheel-only installs.
+  Docker's backend branches use literal filenames so the pinning gate can see
+  both installed lockfiles.
+- CI audits all four complete lock graphs without invoking pip/downloads. A
+  separate Linux matrix installs/tests the backend, MCP and harness locks in
+  separate environments, preserving their different dependency versions.
+- The image-pinning helper validates release versions, preserves existing pins,
+  supports a non-writing dry run and resolves all references before rewriting.
+  The model pull guard compares literal names/IDs rather than a user-configured
+  regular expression. The short ID check is not a full model digest pin.
+- All published artifact hashes and base Linux Python 3.13 dependency metadata
+  checks passed for the 37/89/28/28 package entries in the four locks. Compatible
+  Linux wheels were found for each entry. This is not a Docker build attestation.
+- The new supply-chain helper/model-guard tests passed. Compose configuration
+  parses, and the repository model-file check has no findings.
+- The combined PostgreSQL/MCP/harness/application run passed 334 tests with no
+  skips; the 15 new supply-chain tests are included. The exact MCP lock also
+  passed dependency checks and 21 unit tests in an isolated Windows test
+  environment, with separately hash-verified Windows-only support packages.
+
+Current remaining policy findings: **13**, reduced from 17 without suppressions.
+Image digests and full model hashes remain open. Advisory scans report no known
+findings in the MCP/harness locks, but still flag the existing backend/RAG pins
+for `pytest==9.0.2`, `python-dotenv==1.2.1` and `starlette==0.50.0`. These are not
+accepted exceptions, and CI is not claimed green.
+
+The Docker engine was stopped during local validation. Container builds, the
+optional CUDA/RAG runtime and remote Linux CI remain to be verified. Local raw
+reports are under `.local/review/m2-*` and `.local/review/audit-*`.

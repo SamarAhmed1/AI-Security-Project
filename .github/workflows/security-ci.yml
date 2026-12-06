@@ -55,6 +55,36 @@ jobs:
           path: reports/
           if-no-files-found: ignore
 
+  locked-environments:
+    name: Locked environment (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            lock: requirements.lock
+            command: python -m pytest -q tests
+          - name: mcp
+            lock: mcp_server/requirements.lock
+            command: python -m unittest discover -s mcp_server/tests -v
+          - name: harness
+            lock: digital_bazaar_harness/requirements.lock
+            command: cd digital_bazaar_harness && python -m unittest discover -s tests -v
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install the image's exact Linux lockfile
+        run: python -m pip install --require-hashes --only-binary=:all: -r "${{ matrix.lock }}"
+      - name: Check dependency closure and service tests
+        run: |
+          python -m pip check
+          ${{ matrix.command }}
+
   secrets:
     name: Secret scanning (gitleaks)
     runs-on: ubuntu-24.04
@@ -99,18 +129,20 @@ jobs:
         if: success() || failure()
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: pip-audit (resolves transitive dependencies)
+      - name: pip-audit (hash-locked dependency graphs)
         if: success() || failure()
         run: |
           pip install pip-audit==2.10.1
           mkdir -p reports
-          # requirements-rag.txt (torch, sentence-transformers) is covered statically by OSV-Scanner;
-          # resolving it here would download several GB of CUDA wheels on every run.
+          # Audit each complete hash-locked graph without invoking pip or downloading
+          # the optional torch/CUDA wheels. Core Linux installs are checked separately;
+          # the optional RAG image still needs target-machine verification.
           status=0
-          pip-audit -r requirements.txt -r mcp_server/requirements.txt --desc -f json -o reports/pip-audit-backend-mcp.json || status=1
-          pip-audit -r digital_bazaar_harness/requirements.lock --require-hashes --desc -f json -o reports/pip-audit-harness.json || status=1
-          pip-audit -r requirements.txt -r mcp_server/requirements.txt --desc || true
-          pip-audit -r digital_bazaar_harness/requirements.lock --require-hashes --desc || true
+          for lock in requirements.lock requirements-rag.lock mcp_server/requirements.lock digital_bazaar_harness/requirements.lock; do
+            name=$(echo "$lock" | tr '/' '-' | sed 's/\.lock$//')
+            pip-audit -r "$lock" --require-hashes --disable-pip --desc -f json -o "reports/pip-audit-$name.json" || status=1
+            pip-audit -r "$lock" --require-hashes --disable-pip --desc || true
+          done
           exit $status
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -150,7 +182,7 @@ jobs:
         include:
           - { name: backend,  build: true,  context: .,                      dockerfile: Dockerfile,                         args: '' }
           - { name: mcp,      build: true,  context: .,                      dockerfile: mcp_server/Dockerfile,              args: '' }
-          - { name: harness,  build: true,  context: digital_bazaar_harness, dockerfile: digital_bazaar_harness/Dockerfile,  args: '--build-arg PYTHON_IMAGE=python:3.13-slim' }
+          - { name: harness,  build: true,  context: digital_bazaar_harness, dockerfile: digital_bazaar_harness/Dockerfile,  args: '' }
           - { name: frontend, build: true,  context: frontend,               dockerfile: frontend/Dockerfile,                args: '' }
           # Third-party runtime images from docker-compose.yml. Keep in sync when they are pinned by digest.
           - { name: db,       build: false, image: 'postgres:16-alpine' }
