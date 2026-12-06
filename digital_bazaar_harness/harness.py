@@ -132,7 +132,7 @@ class Harness:
             if event['kind']=='buyer': prior.append({'kind':'buyer','text':event['text'][:2000]})
             elif event['kind']=='action': prior.append({'kind':'action','tool':event['tool'] if event['tool'] in TOOLS else 'unknown','receipt':receipt(event['receipt'])})
         self.backend.append_history(scope,[{'kind':'buyer','text':buyer_message}])
-        observations=[]; seen=set(); attempts=effects=rejected=0
+        observations=[]; seen=set(); approved_offers={}; attempts=effects=rejected=0
         while attempts<8:
             remaining(); state=self._state(scope)
             allowed=STEPS[state['step']] & set(state['allowed_tools'])
@@ -170,6 +170,14 @@ class Harness:
                 validate(args,SCHEMAS[name]); signature=encoded([name,args])
                 if signature in seen:
                     self.backend.audit(scope,{'call_id':call_id,'tool':name,'status':'blocked','reason':'duplicate'})
+                    approved = approved_offers.get(signature)
+                    if approved is not None:
+                        # The repeated write stays blocked. Summarize only the exact
+                        # verified receipt, then let the backend validate and publish it.
+                        cents = approved['price_cents']
+                        text = (f'An offer of ${cents // 100}.{cents % 100:02d} is ready. '
+                                'You can confirm it in the workspace.')
+                        return {'status':'completed','response':self.backend.validate_reply(scope,text)}
                     return {'status':'duplicate_call'}
                 seen.add(signature)
                 if effects>=2: raise ValueError('budget')
@@ -183,6 +191,9 @@ class Harness:
                     self.backend.audit(scope,{'call_id':call_id,'tool':name,'status':'execution_unknown'})
                     return {'status':'execution_unknown'}  # never retry an ambiguous write
                 self.backend.audit(scope,{'call_id':call_id,'tool':name,'status':result['status']})
+                if (name in ('make_offer','create_bundle') and result['status']=='approved'
+                        and 'offer_id' in result and 'price_cents' in result):
+                    approved_offers[signature] = result
                 if result['status']=='rejected': rejected+=1
             event={'kind':'action','tool':safe_name,'receipt':result}
             self.backend.append_history(scope,[event]); observations.append(event)

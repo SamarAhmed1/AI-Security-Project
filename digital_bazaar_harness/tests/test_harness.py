@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from harness import Harness, Scope
 class Backend:
     def __init__(self): self.events=[]; self.logs=[]; self.enabled=True; self.step='negotiating'; self.hist={}
@@ -30,6 +31,25 @@ class Tests(unittest.TestCase):
         self.setup_run([call(a={'price_cents':True}),FINAL]); self.h.run(self.s,'canary'); self.assertFalse(self.d.calls)
     def test_duplicate(self):
         self.setup_run([call(),call()]); self.assertEqual(self.h.run(self.s,'x')['status'],'duplicate_call'); self.assertEqual(len(self.d.calls),1)
+    def test_duplicate_approved_offer_uses_verified_receipt(self):
+        self.setup_run([call(),call()])
+        with patch.object(self.d, 'call', return_value={'status':'approved','offer_id':'7','price_cents':27000}) as dispatch:
+            with patch.object(self.b, 'validate_reply', wraps=self.b.validate_reply) as publish:
+                result = self.h.run(self.s, 'offer')
+        self.assertEqual(result['status'], 'completed')
+        self.assertIn('$270.00', result['response'])
+        self.assertEqual(dispatch.call_count, 1)
+        publish.assert_called_once_with(self.s, result['response'])
+        self.assertEqual(self.b.logs[-1]['reason'], 'duplicate')
+    def test_duplicate_without_verified_approval_keeps_failure(self):
+        for status in ('rejected','pending_approval','error'):
+            with self.subTest(status=status):
+                self.setup_run([call(),call()])
+                with patch.object(self.d, 'call', return_value={'status':status,'offer_id':'7','price_cents':27000}) as dispatch:
+                    with patch.object(self.b, 'validate_reply') as publish:
+                        self.assertEqual(self.h.run(self.s, 'offer')['status'], 'duplicate_call')
+                self.assertEqual(dispatch.call_count, 1)
+                publish.assert_not_called()
     def test_budget(self):
         self.setup_run([call(),call(a={'price_cents':28000}),call(a={'price_cents':29000}),FINAL]); self.h.run(self.s,'x'); self.assertEqual(len(self.d.calls),2)
     def test_escalate(self):

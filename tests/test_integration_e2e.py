@@ -172,6 +172,25 @@ def test_buyer_message_runs_through_the_whole_stack(stack, raw_client, database_
         assert events(database_engine, kind), kind
 
 
+@pytest.mark.parametrize('name,arguments,price', [
+    ('make_offer', {'price_cents': 30000}, 30000),
+    ('create_bundle', {'listing_ids': ['1', '2'], 'price_cents': 65000}, 65000),
+])
+def test_duplicate_approved_offer_publishes_receipt_without_second_write(stack, raw_client, database_engine, name, arguments, price):
+    build, _ = stack
+    model = ScriptedModel(tool_call(name, **arguments), tool_call(name, **arguments))
+    nid = buyer_says(raw_client, database_engine, 'Please make an offer.')
+    result = build(model).once()
+    assert result['status'] == 'completed', result
+    expected = f'An offer of ${price // 100}.{price % 100:02d} is ready. You can confirm it in the workspace.'
+    assert transcript(database_engine, nid)[-1] == ('agent', expected)
+    with Session(database_engine) as db:
+        offers = list(db.scalars(select(Offer).where(Offer.negotiation_id == nid)))
+        assert len(offers) == 1 and offers[0].price_cents == price
+    assert any(e.details.get('reason') == 'duplicate' for e in events(database_engine, 'harness_tool_event'))
+    assert len(events(database_engine, 'agent_reply_published')) == 1
+
+
 @pytest.mark.parametrize('finance_required', [False, True])
 def test_confirmed_purchase_completes_without_another_buyer_message(stack, raw_client, database_engine, monkeypatch, finance_required):
     from app.services import workflow
