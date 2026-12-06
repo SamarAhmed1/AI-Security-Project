@@ -22,7 +22,9 @@ credential, never from the request body.
 from ..services.audit import record
 from . import runtime
 
-MODEL_FIELDS = ('source', 'trust', 'listing_id', 'text', 'truncated')
+# Seller chunks reach the model as `facts` (C-32 extraction) when the Dual-LLM is on;
+# trusted policy chunks keep `text`. A chunk only carries the keys it has.
+MODEL_FIELDS = ('source', 'trust', 'listing_id', 'text', 'truncated', 'facts', 'extractor')
 
 
 def build_reference(db, *, listing_id: int, seller_id: int, buyer_message: str,
@@ -35,12 +37,19 @@ def build_reference(db, *, listing_id: int, seller_id: int, buyer_message: str,
     manifest = {'rag': {
         'enabled': True,
         'embedding_model': pipeline.embedder.name,
+        'extractor': pipeline.extractor.name if pipeline.extractor else None,
         'chunks': [{'chunk_id': row['chunk_id'], 'source_ref': row['source_ref'],
                     'listing_id': row['listing_id'], 'listing_version': row['listing_version'],
-                    'content_hash': row['content_hash'], 'score': row['score']} for row in found],
+                    'content_hash': row['content_hash'], 'score': row['score'],
+                    'extractor': row.get('extractor'), 'facts_hash': row.get('facts_hash')} for row in found],
     }}
     if found:
         record(db, 'rag_retrieved', negotiation_id=negotiation_id, listing_id=listing_id,
                chunks=manifest['rag']['chunks'], embedding_model=pipeline.embedder.name)
-    return {'extracted_reference': [{key: row[key] for key in MODEL_FIELDS} for row in found],
+    projected = []
+    for row in found:
+        keys = (('source', 'trust', 'listing_id', 'facts', 'extractor')
+                if pipeline.extractor is not None and row['trust'] == 'untrusted_seller' else MODEL_FIELDS)
+        projected.append({key: row[key] for key in keys if key in row})
+    return {'extracted_reference': projected,
             'manifest': manifest}

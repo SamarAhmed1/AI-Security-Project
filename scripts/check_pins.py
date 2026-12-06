@@ -95,7 +95,7 @@ def installed_requirement_files():
     found = set()
     for path in files('Dockerfile*'):
         text = path.read_text(encoding='utf-8')
-        for name in re.findall(r'-r\s+(\S+)', text):
+        for name in re.findall(r'-r\s+([^\s;&|]+)', text):
             found.add(name)
     return found
 

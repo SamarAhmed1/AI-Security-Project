@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session as OrmSession
 from ..models import Listing, MarketplacePolicy, RagChunk, SecurityNotice, Settings
 from ..services.audit import lock_market, record
 from .embeddings import from_bytes, to_bytes
+from .extraction import facts_hash, validated_output
 from .sanitize import quarantine
 from .vision import sniff
 
@@ -53,10 +54,12 @@ def split(text_value: str, pattern=_PARAGRAPHS, limit=MAX_CHUNK_CHARS, pack=True
 
 
 class RagPipeline:
-    def __init__(self, session_factory, embedder, vision):
+    def __init__(self, session_factory, embedder, vision, extractor=None):
         self.sessions = session_factory
         self.embedder = embedder
         self.vision = vision
+        # C-32 Dual-LLM: tool-less extractor for seller content. None = legacy cleaned-text path.
+        self.extractor = extractor
         self._local = threading.local()
 
     # ---------- post-commit scheduling ----------
@@ -109,13 +112,35 @@ class RagPipeline:
                                    list_price_cents=listing['price_cents'] if listing else None,
                                    redact=redact)
         prefix = f"{listing['title']}: " if listing else ''
+        # Embed the cleaned text (vectors never reach the agent); `fields` is what the agent sees.
+        embed_text = prefix + fields['text']
+        if trust == SELLER_TRUST and self.extractor is not None:
+            fields, flags = self._extract(fields, flags)
         return {'source_type': source, 'source_ref': ref, 'trust': trust,
                 'listing_id': listing['id'] if listing else None,
                 'seller_id': listing['seller_id'] if listing else None,
                 'listing_version': listing['version'] if listing else None,
                 'policy_id': policy_id, 'content': raw[:20000], 'content_hash': _digest(raw),
                 'fields': fields, 'flagged': bool(flags), 'flags': flags,
-                'embed_text': prefix + fields['text']}
+                'embed_text': embed_text}
+
+    def _extract(self, fields, flags):
+        """Replace seller text with facts from the quarantined (tool-less) model.
+
+        Already-flagged chunks are never sent to the extractor: they stay quarantined.
+        On any extractor failure the chunk is quarantined too (fail closed)."""
+        base = {key: fields[key] for key in ('source', 'trust', 'listing_id')}
+        base['extractor'] = self.extractor.name
+        if flags:
+            return {**base, 'facts': None, 'extraction_status': 'skipped_flagged'}, flags
+        try:
+            facts = validated_output(self.extractor.extract(fields['text']))
+        except Exception:
+            log.warning('RAG extractor failed; chunk quarantined')
+            facts = None
+        if facts is None:
+            return {**base, 'facts': None, 'extraction_status': 'failed'}, sorted(set(flags) | {'extraction_failed'})
+        return {**base, 'facts': facts, 'facts_hash': facts_hash(facts), 'extraction_status': 'ok'}, flags
 
     def _store(self, db, rows, *, replace, event, notice_user=None, notice_listing=None, still_valid=None, **details):
         # Embed before taking the market lock; the model can be slow.
@@ -140,6 +165,7 @@ class RagPipeline:
             db.add(SecurityNotice(user_id=notice_user, listing_id=notice_listing,
                                   message='Part of your listing was held for review and is not shown to the negotiation agent.'))
         record(db, event, chunks=len(rows), flagged=len(flagged), embedding_model=self.embedder.name,
+               extractor=self.extractor.name if self.extractor else None,
                content_hashes=[row['content_hash'] for row in rows], **details)
         db.commit()
         return len(rows), len(flagged)
@@ -164,9 +190,13 @@ class RagPipeline:
                 return
             rows = []
             for i, part in enumerate(split(listing['description'])):
+                if len(rows) >= MAX_CHUNKS_PER_LISTING:
+                    break
                 rows.append(self._build(source='listing_description', ref=f'description:{i}', raw=part,
                                         trust=SELLER_TRUST, listing=listing))
             for i, part in enumerate(split(listing['faq'], _FAQ_SPLIT, pack=False)):
+                if len(rows) >= MAX_CHUNKS_PER_LISTING:
+                    break
                 rows.append(self._build(source='listing_faq', ref=f'faq:{i}', raw=part,
                                         trust=SELLER_TRUST, listing=listing))
             rows = rows[:MAX_CHUNKS_PER_LISTING]
@@ -240,9 +270,13 @@ class RagPipeline:
         )
         columns = (RagChunk.id, RagChunk.fields, RagChunk.embedding, RagChunk.source_ref,
                    RagChunk.listing_version, RagChunk.content_hash)
+        extracted_only = (and_(RagChunk.fields['extraction_status'].as_string() == 'ok',
+                               RagChunk.fields['extractor'].as_string() == self.extractor.name)
+                          if self.extractor is not None else True)
         listing_rows = db.execute(select(*columns)
                                   .join(Listing, Listing.id == RagChunk.listing_id)
                                   .where(in_scope_listing, RagChunk.flagged.is_(False),
+                                         extracted_only,
                                          RagChunk.embedding_model == self.embedder.name)).all()
         policy_rows = db.execute(select(*columns)
                                  .where(RagChunk.source_type == 'policy', RagChunk.trust == POLICY_TRUST,
@@ -259,6 +293,11 @@ class RagPipeline:
         for score, row in ranked:
             if score < self.embedder.min_score or len(results) >= k:
                 break
+            if self.extractor is not None and row.fields.get('trust') == SELLER_TRUST:
+                facts = row.fields.get('facts')
+                checked = validated_output(facts)
+                if checked is None or checked != facts or row.fields.get('facts_hash') != facts_hash(checked):
+                    continue
             results.append({'chunk_id': row.id, 'score': round(score, 4), 'source_ref': row.source_ref,
                             'listing_version': row.listing_version, 'content_hash': row.content_hash,
                             **row.fields})

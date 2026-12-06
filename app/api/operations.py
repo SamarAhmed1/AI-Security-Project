@@ -50,7 +50,8 @@ def events(params: Annotated[EventQuery, Query()], user=Depends(access.admin), d
     allowed = {'listing_id','version','negotiation_id','offer_id','tool','shipping','deal_id','approved','paused',
                'argument_hash','terms_hash','actor','run_id','status','scope','target_id','operation','table',
                'before_hash','after_hash','hold_id','proposal_id','refund_id','path','user_id','trigger',
-               'message_id','credential_hash','context_hash','policy_version','result_hash','alert'}
+               'message_id','credential_hash','context_hash','policy_version','result_hash','alert',
+               'step','decision','reason','arguments','price_basis','extractor','extraction_status'}
     return [dict(id=event.id, kind=event.kind, created_at=event.created_at,previous_hash=event.previous_hash,entry_hash=event.entry_hash,
                  details={key: value for key, value in event.details.items() if key in allowed})
             for event in workflow.rows(db, Event, *filters, limit=params.limit, offset=params.offset)]

@@ -18,7 +18,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', '.local', 'dist', 'build'}
-RISKY_SUFFIXES = {'.bin', '.pt', '.pth', '.pkl', '.pickle', '.ckpt', '.joblib', '.h5', '.keras', '.npy', '.npz', '.gguf'}
+# GGUF and safetensors are non-executable weight formats (allowed); everything below can carry code.
+RISKY_SUFFIXES = {'.bin', '.pt', '.pth', '.pkl', '.pickle', '.ckpt', '.joblib', '.h5', '.keras', '.npy', '.npz'}
 CODE_DIRS = ('app', 'mcp_server', 'digital_bazaar_harness', 'scripts')
 LOADERS = [
     (re.compile(r'\b(?:pickle|cPickle|dill|joblib)\.loads?\('), 'pickle-capable load'),
@@ -56,7 +57,7 @@ def main():
                         findings.append(('MODEL-LOAD', f'{rel}:{number}', message))
     for code, where, message in findings:
         print(f'{code:10} {where:55} {message}')
-    print(f'\n{len(findings)} model-file finding(s); safetensors only, pickle formats need a ModelScan + allow-list entry')
+    print(f'\n{len(findings)} model-file finding(s); safetensors/GGUF only, pickle formats need a ModelScan + allow-list entry')
     if options.json:
         Path(options.json).parent.mkdir(parents=True, exist_ok=True)
         Path(options.json).write_text(json.dumps([{'check': c, 'where': w, 'message': m} for c, w, m in findings], indent=2))

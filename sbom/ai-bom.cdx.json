@@ -7,7 +7,7 @@
       "type": "application",
       "bom-ref": "digital-bazaar",
       "name": "digital-bazaar",
-      "description": "Maintained AI-BOM: models, datasets and MCP servers that Syft cannot detect from code. Merged with the generated SBOMs in CI. Update this file in the same PR that changes any of these components."
+      "description": "Maintained AI-BOM: models, datasets and MCP servers that Syft cannot detect from code. Published next to the generated SBOMs (source + images) as one CI artifact. Update this file in the same PR that changes any of these components."
     }
   },
   "components": [
@@ -17,14 +17,14 @@
       "group": "ollama/library",
       "name": "qwen3",
       "version": "8b",
-      "description": "Seller agent generation model, served locally by Ollama (open-weight, no hosted API). Pulled by tag; Ollama image ID 500a1f067a9f observed on the lab PC on 2026-12-05.",
+      "description": "Generation model, served locally by Ollama (open-weight, no hosted API). Used twice with different authority: (1) the seller agent, with 7 MCP tools; (2) the C-32 quarantined extractor, with no tools and a JSON-schema reply only (Dual-LLM, R8). Pulled by tag; Ollama image ID 500a1f067a9f observed on the lab PC on 2026-12-05.",
       "supplier": { "name": "Alibaba Cloud (Qwen team), distributed via registry.ollama.ai" },
       "licenses": [ { "license": { "id": "Apache-2.0" } } ],
       "hashes": [],
       "properties": [
         { "name": "pin:status", "value": "TODO: record full manifest digest (sha256) and pull/verify by digest" },
         { "name": "observed:ollama-id", "value": "500a1f067a9f" },
-        { "name": "used-in", "value": "ollama container; harness -> Ollama /api/chat" },
+        { "name": "used-in", "value": "ollama container; harness -> Ollama /api/chat (agent, tools); backend RAG ingestion -> Ollama /api/chat (C-32 extractor, no tools)" },
         { "name": "format", "value": "GGUF (non-executable weights)" }
       ],
       "modelCard": { "modelParameters": { "task": "text-generation", "architectureFamily": "qwen3" } }

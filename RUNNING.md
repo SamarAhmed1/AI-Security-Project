@@ -30,8 +30,13 @@ Needs Docker Desktop/Engine with Compose, ~16 GB RAM for `qwen3:8b` (GPU recomme
 python scripts/compose_secrets.py                       # once: keys + env files in .local/compose/
 docker compose --profile setup run --rm ollama-pull     # once: downloads OLLAMA_MODEL (default qwen3:8b)
 docker compose up --build -d
-docker compose exec backend python -m app.rag.demo_seed # once: listings text, policies, canary listing, index
+docker compose exec ollama ollama run qwen3:8b "hi"     # warm the model first (the extractor needs it)
+docker compose exec backend python -m app.rag.demo_seed # once: listings text, policies, canary listings, index
 ```
+
+The `demo_seed` step sends every seller listing through the C-32 extractor (a tool-less qwen3 call),
+so run it **after** Ollama is up and warm. A listing that fails extraction is quarantined (not shown
+to the agent); fix the cause and run `docker compose exec backend python -m app.rag.reindex`.
 
 Open http://localhost:8080. Demo passwords: `.local/compose/demo-accounts.json`.
 Swagger (local only): http://127.0.0.1:8000/docs.
@@ -52,6 +57,14 @@ Swagger (local only): http://127.0.0.1:8000/docs.
 - Logs: `docker compose logs -f harness mcp backend`. The harness logs nothing itself; its steps are in
   the audit table: `docker compose exec db psql -U bazaar_app -d digital_bazaar -c "SELECT id, kind, left(details::text,160) FROM events ORDER BY id DESC LIMIT 20;"`
 - Kill switch: admin → pause agent (or `retrieval` to stop RAG only).
+- Dual-LLM (C-32, R8): seller text is read by a separate qwen3 call with **no tools**; the agent only gets
+  the extracted facts. Check it on the real model with repeated trials (model-level control):
+  `docker compose exec backend python -m app.rag.extractor_canary --runs 20`. Report `containment`
+  (must be N/N) and `useful_extraction`. `RAG_EXTRACTOR=none` turns it off (legacy cleaned-text path).
+- After enabling extraction or changing its model, run `python -m app.rag.reindex`
+  in the backend environment. Legacy chunks and facts from another extractor are
+  excluded until re-ingested. Each extracted chunk records a validated facts hash;
+  missing, modified or invalid facts are not returned to the agent.
 
 ## Option B: no Docker (laptop or lab without Docker)
 
@@ -136,6 +149,15 @@ cd digital_bazaar_harness; python -m unittest discover -s tests
 over HTTP (skipped if the `mcp` package is not installed).
 
 ## Known limits
+
+- C-32 extraction runs during ingestion, up to 20 model calls per listing, in the request that saved
+  the listing (after commit). A seller edit therefore takes longer while the model runs.
+  Seller titles are omitted from agent projections; the public buyer/seller listing UI is unchanged.
+  Extracted facts are still untrusted. Screening is a model-level mitigation, not a proof against
+  injection or factual errors. With `RAG_EXTRACTOR=none`, only the legacy sanitizer is applied.
+- The inherited CI pinning gate is not green: image digests, hashed requirements and complete
+  model hashes still need the supply-chain work on the CI branch. These R8/R9 changes do not
+  weaken or suppress that gate. See `docs/r8-r9-review.md` for validation scope.
 
 - The harness gives a whole buyer turn 60 s. A CPU-only 8B model can exceed that; the
   buyer then gets the fixed fallback reply. Use a GPU or a smaller model.

@@ -29,12 +29,18 @@ services:
       AGENT_MODE: harness            # buyer messages queue runs for the real agent
       RAG_ENABLED: "1"
       RAG_EMBEDDER: ${RAG_EMBEDDER:-hash}   # minilm needs INSTALL_RAG_MODEL=true + pins
+      # C-32 / R8 Dual-LLM: seller text is read by a separate, tool-less model call
+      # (same qwen3 weights, no tools, JSON schema only); the agent sees only the facts.
+      RAG_EXTRACTOR: ${RAG_EXTRACTOR:-ollama}
+      RAG_EXTRACTOR_URL: http://ollama:11434
+      RAG_EXTRACTOR_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       COOKIE_SECURE: "false"         # local HTTP only
       ALLOWED_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
     volumes:
       - ./.local/compose:/app/.local  # service keys, MFA key, demo passwords (ignored by git)
     depends_on:
       db: {condition: service_healthy}
+      ollama: {condition: service_started}   # C-32 extraction (backend -> Ollama on the private network)
     networks: [private, public]
     ports: ["127.0.0.1:8000:8000"]   # Swagger at http://127.0.0.1:8000/docs (local only)
     healthcheck:
