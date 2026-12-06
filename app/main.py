@@ -65,17 +65,23 @@ async def audit_tool_failures(request: Request, call_next):
     if is_tool and response.status_code>=400 and not getattr(request.state,'audit_logged',False):
         with Session() as db:
             db.info['actor']=getattr(request.state,'audit_actor',{'kind':'unverified_caller'})
+            details={'tool':request.url.path.rsplit('/tools/',1)[-1].split('/')[0][:80],
+                     'decision':'denied','reason':{413:'payload_too_large',422:'invalid_request',
+                                                  401:'authentication_required',403:'authorization_denied'}.get(response.status_code,'request_rejected')}
             if db.info['actor'].get('kind')=='agent':
                 from .models import AgentRun,Negotiation
                 from .services.agent_tools import reject_run
                 lock_market(db)
                 run=db.get(AgentRun,db.info['actor']['run_id'])
                 if run:
+                    negotiation=db.get(Negotiation,run.negotiation_id)
+                    details.update(run_id=run.id,negotiation_id=run.negotiation_id,step=negotiation.state,
+                                   message_id=run.message_id,credential_hash=run.credential_hash)
                     run.calls+=1
                     if run.calls>8: run.status='revoked'
-                    reject_run(db,run,db.get(Negotiation,run.negotiation_id))
+                    reject_run(db,run,negotiation)
             audit_record(db,'tool_denied',path=request.url.path[:200],
-                         argument_hash=hashlib.sha256(raw).hexdigest(),status=response.status_code)
+                         argument_hash=hashlib.sha256(raw).hexdigest(),status=response.status_code,**details)
             db.commit()
     return response
 

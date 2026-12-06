@@ -1,13 +1,19 @@
 # Backend API (FastAPI). Build from the repo root:  docker compose build backend
-# TODO(platform, SC-xx): pin the base image by digest.
+# Digest pin: run scripts/pin_images.py on a machine with Docker.
 FROM python:3.13-slim
 RUN useradd --create-home --uid 10001 app
 WORKDIR /app
-COPY requirements.txt requirements-rag.txt ./
-# INSTALL_RAG_MODEL=true adds sentence-transformers/torch (~1-2 GB) for RAG_EMBEDDER=minilm.
+# Hash-locked installs (R11, Part B3): every package and every transitive dependency is pinned to
+# an exact version and SHA-256. pip refuses anything that doesn't match. Regenerate the locks from
+# requirements.txt / requirements-rag.txt with the commands in docs/dependencies.md.
+COPY requirements.lock requirements-rag.lock ./
+# INSTALL_RAG_MODEL=true adds sentence-transformers/torch (several GB with CUDA) for RAG_EMBEDDER=minilm.
 ARG INSTALL_RAG_MODEL=false
-RUN pip install --no-cache-dir --timeout 60 --retries 10 -r requirements.txt \
- && if [ "$INSTALL_RAG_MODEL" = "true" ]; then pip install --no-cache-dir --timeout 60 --retries 10 -r requirements-rag.txt; fi
+RUN if [ "$INSTALL_RAG_MODEL" = "true" ]; then \
+      pip install --no-cache-dir --timeout 60 --retries 10 --require-hashes --only-binary=:all: -r requirements-rag.lock; \
+    else \
+      pip install --no-cache-dir --timeout 60 --retries 10 --require-hashes --only-binary=:all: -r requirements.lock; \
+    fi
 COPY alembic.ini ./
 COPY migrations migrations
 COPY app app

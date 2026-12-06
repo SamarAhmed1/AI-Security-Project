@@ -8,7 +8,8 @@ def main():
     upgrade_database(engine)
     pipeline = configure(Session)
     pipeline.reindex_all()
-    print(f'Reindexed with {pipeline.embedder.name}.')
+    extractor = pipeline.extractor.name if pipeline.extractor else 'none (legacy cleaned text)'
+    print(f'Reindexed with {pipeline.embedder.name}; extractor: {extractor}.')
 
 
 if __name__ == '__main__':

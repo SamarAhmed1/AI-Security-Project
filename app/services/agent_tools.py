@@ -45,9 +45,11 @@ def claim(db):
         run.status='active';run.expires_at=now()+timedelta(minutes=15)
         token=sign_run(run,negotiation)
         # Explicit projection: never serialize ORM listings, rules or user sessions.
-        listings=db.execute(text("SELECT id,title,description,faq,price_cents,stock,version FROM listing_public WHERE seller_id=:seller AND status='active' ORDER BY id LIMIT 30"),
+        # No description/FAQ here: raw seller text reaches the agent side only as
+        # C-32 extracted facts through /internal/agent/context.
+        listings=db.execute(text("SELECT id,price_cents,stock,version FROM listing_public WHERE seller_id=:seller AND status='active' ORDER BY id LIMIT 30"),
                             {'seller':negotiation.seller_id}).mappings()
-        public=[{**row,'description':row['description'][:200],'faq':row['faq'][:200]} for row in listings]
+        public=[dict(row) for row in listings]
         history=list(db.scalars(select(Message).where(Message.negotiation_id==negotiation.id)
                                .order_by(Message.id.desc()).limit(20)))
         messages=[{'author':row.author,'content':row.content[:2000]} for row in reversed(history)]
@@ -99,6 +101,27 @@ def reject_run(db,run,negotiation):
         db.add(SecurityNotice(user_id=negotiation.seller_id,message='Agent actions were stopped after repeated rejected tool calls.'))
 
 
+# Structured tool arguments that are safe to keep in the audit log (numbers, IDs, enums).
+# Free text (listing proposals) is recorded only as a length, never verbatim.
+AUDIT_ARGUMENTS={'price_cents','listing_ids','shipping','issue','stock','status'}
+AUDIT_TEXT_ARGUMENTS={'description','faq'}
+
+
+AUDIT_PATH_IDS={'oid':'offer_id'}  # negotiation_id (nid) is already its own audit field
+
+
+def audit_arguments(values,path_params):
+    kept={AUDIT_PATH_IDS[key]:int(value) for key,value in (path_params or {}).items() if key in AUDIT_PATH_IDS}
+    for key,value in (values or {}).items():
+        if value is None:
+            continue
+        if key in AUDIT_ARGUMENTS:
+            kept[key]=value
+        elif key in AUDIT_TEXT_ARGUMENTS and value is not None:
+            kept[key+'_chars']=len(value)
+    return kept
+
+
 def execute(db,context,tool,body,model,operation):
     request=context.request
     key=request.headers.get('Idempotency-Key','')
@@ -109,12 +132,16 @@ def execute(db,context,tool,body,model,operation):
     negotiation=db.get(Negotiation,context.negotiation_id)
     values=body.model_dump(mode='json') if body is not None else None
     input_hash=fingerprint([request.url.path,values])
+    step=negotiation.state  # negotiation step when the call arrived (TOOLS_BY_STATE scope)
+    arguments=audit_arguments(values,request.path_params)
+    price_basis=None  # for offers: 'ladder' or 'buyer_bid' (BO4: why a discount was offered)
     record_key=fingerprint(['agent',run.id,key])
     cached=db.get(IdempotencyRecord,record_key)
 
     def denied(error):
         reject_run(db,run,negotiation)
-        record(db,'tool_denied',run_id=run.id,negotiation_id=negotiation.id,tool=tool,
+        record(db,'tool_denied',run_id=run.id,negotiation_id=negotiation.id,tool=tool,step=step,
+               decision='denied',reason=str(error.detail)[:160],arguments=arguments,
                argument_hash=input_hash,status=error.status_code,message_id=run.message_id,
                credential_hash=run.credential_hash)
         request.state.audit_logged=True
@@ -127,7 +154,10 @@ def execute(db,context,tool,body,model,operation):
         if cached.request_hash!=input_hash:
             denied(HTTPException(409,'Idempotency key was used with different input'))
         request.state.audit_logged=True
-        record(db,'tool_replayed',run_id=run.id,negotiation_id=negotiation.id,tool=tool,argument_hash=input_hash)
+        record(db,'tool_replayed',run_id=run.id,negotiation_id=negotiation.id,tool=tool,step=step,
+               decision='replayed',arguments=arguments,result_hash=fingerprint(cached.response),
+               argument_hash=input_hash,message_id=run.message_id,
+               credential_hash=run.credential_hash)
         db.commit()
         if '_denied' in cached.response:
             raise HTTPException(cached.response['_denied'],cached.response['detail'])
@@ -160,6 +190,7 @@ def execute(db,context,tool,body,model,operation):
             # Accepting the buyer's own price is not an agent micro-concession.
             accepted=(policy.run_accepted_bid(db,db.info.get('actor',{}),negotiation)
                       if tool=='make_offer' and ids==[negotiation.listing_id] else None)
+            price_basis='buyer_bid' if accepted is not None and body.price_cents==accepted else 'ladder'
             if latest and sorted(latest.listing_ids)==ids and body.price_cents!=accepted:
                 total=sum(db.get(Listing,lid).price_cents for lid in ids if db.get(Listing,lid) is not None)
                 if abs(body.price_cents-latest.price_cents)<max(1,(total*5+99)//100):
@@ -170,9 +201,14 @@ def execute(db,context,tool,body,model,operation):
         with db.begin_nested():
             result=operation()
             output=model.model_validate(result).model_dump(mode='json')
-            record(db,'tool_allowed',run_id=run.id,negotiation_id=negotiation.id,tool=tool,
-                   argument_hash=input_hash,result_hash=fingerprint(output),message_id=run.message_id,
-                   credential_hash=run.credential_hash)
+            if price_basis:
+                total=sum(db.get(Listing,lid).price_cents for lid in (body.listing_ids or [negotiation.listing_id]))
+                price_basis='ladder' if output['price_cents'] in policy.ladder_prices(total) else 'buyer_bid'
+            details={'price_basis':price_basis} if price_basis else {}
+            record(db,'tool_allowed',run_id=run.id,negotiation_id=negotiation.id,tool=tool,step=step,
+                   decision='allowed',arguments=arguments,argument_hash=input_hash,
+                   result_hash=fingerprint(output),message_id=run.message_id,
+                   credential_hash=run.credential_hash,**details)
             db.add(IdempotencyRecord(id=record_key,request_hash=input_hash,response=output))
             if tool=='accept_deal': run.status='completed'
         db.commit()

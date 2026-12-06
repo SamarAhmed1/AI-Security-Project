@@ -169,7 +169,8 @@ def context(body: ContextIn, request: Request, response: Response, db=Depends(db
     rows = db.execute(text("SELECT id,title,description,faq,price_cents,stock,status FROM listing_public "
                            "WHERE seller_id=:seller AND (id=:listing OR status='active') ORDER BY id LIMIT 30"),
                       {'seller': negotiation.seller_id, 'listing': negotiation.listing_id}).mappings()
-    projected = [{'id': str(row['id']), 'title': row['title'], 'price_cents': row['price_cents'],
+    # Seller-authored titles are not a shortcut around the C-32 reference path.
+    projected = [{'id': str(row['id']), 'price_cents': row['price_cents'],
                   'in_stock': row['stock'] > 0} for row in rows]
     current = next((row for row in projected if row['id'] == str(negotiation.listing_id)), None)
     others = [row for row in projected if row['id'] != str(negotiation.listing_id)]

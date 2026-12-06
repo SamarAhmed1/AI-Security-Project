@@ -9,7 +9,7 @@
 # PostgreSQL share an internal network with no internet access; the browser can reach
 # the backend only through the frontend's /api proxy, which refuses /api/v1/internal/*.
 #
-# TODO(platform): pin every image by digest (SC-xx) and add these to the SBOM.
+# Images: pin by digest with scripts/pin_images.py (checked in CI by scripts/check_pins.py).
 
 services:
   db:
@@ -29,12 +29,18 @@ services:
       AGENT_MODE: harness            # buyer messages queue runs for the real agent
       RAG_ENABLED: "1"
       RAG_EMBEDDER: ${RAG_EMBEDDER:-hash}   # minilm needs INSTALL_RAG_MODEL=true + pins
+      # C-32 / R8 Dual-LLM: seller text is read by a separate, tool-less model call
+      # (same qwen3 weights, no tools, JSON schema only); the agent sees only the facts.
+      RAG_EXTRACTOR: ${RAG_EXTRACTOR:-ollama}
+      RAG_EXTRACTOR_URL: http://ollama:11434
+      RAG_EXTRACTOR_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
       COOKIE_SECURE: "false"         # local HTTP only
       ALLOWED_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
     volumes:
       - ./.local/compose:/app/.local  # service keys, MFA key, demo passwords (ignored by git)
     depends_on:
       db: {condition: service_healthy}
+      ollama: {condition: service_started}   # C-32 extraction (backend -> Ollama on the private network)
     networks: [private, public]
     ports: ["127.0.0.1:8000:8000"]   # Swagger at http://127.0.0.1:8000/docs (local only)
     healthcheck:
@@ -59,9 +65,7 @@ services:
 
   harness:
     build:
-      context: digital_bazaar_harness
-      args:
-        PYTHON_IMAGE: python:3.13-slim
+      context: digital_bazaar_harness   # base image pinned in its Dockerfile (ARG PYTHON_IMAGE default)
     env_file: .local/compose/harness.env
     environment:
       HARNESS_MODE: poll             # claims queued runs from the backend
@@ -79,7 +83,7 @@ services:
     networks: [private]
 
   ollama:
-    image: ollama/ollama:latest      # TODO(platform): pin by digest
+    image: ollama/ollama:latest      # pin: python scripts/pin_images.py --ollama-tag <release> --write
     volumes: [ollama_models:/root/.ollama]
     networks: [private]              # serves models with no internet access
     # GPU at the lab (NVIDIA + container toolkit): uncomment
@@ -93,9 +97,19 @@ services:
     image: ollama/ollama:latest
     profiles: [setup]
     volumes: [ollama_models:/root/.ollama]
+    environment:
+      EXPECTED_OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      EXPECTED_OLLAMA_MODEL_ID: ${OLLAMA_MODEL_ID:-500a1f067a9f}
     entrypoint: ["/bin/sh", "-c"]
+    # Model pin (R7): after the pull, refuse to continue unless the model ID is the reviewed one.
+    # Changing the model means changing OLLAMA_MODEL_ID too (and the AI-BOM) in a reviewed PR.
     command:
-      - ollama serve & sleep 3 && ollama pull ${OLLAMA_MODEL:-qwen3:8b} && ollama list
+      - >-
+        ollama serve & sleep 3 && ollama pull "$$EXPECTED_OLLAMA_MODEL" && ollama list &&
+        ollama list | (while read -r name id rest; do
+        if [ "$$name" = "$$EXPECTED_OLLAMA_MODEL" ] && [ "$$id" = "$$EXPECTED_OLLAMA_MODEL_ID" ]; then exit 0; fi;
+        done; exit 1)
+        || { echo "Model ID mismatch or pull failure: expected $$EXPECTED_OLLAMA_MODEL_ID"; exit 1; }
 
   frontend:
     build: frontend

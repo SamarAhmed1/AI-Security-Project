@@ -1,0 +1,259 @@
+# Security CI: R9 (CI with security gates) and R11 (SBOM + supply-chain scanning gates).
+#
+# Every job uploads its raw report as an artifact, even when the gate fails, so the
+# results can be copied into the remediation log (Appendix D) as "before" / "after" evidence.
+# All actions are pinned to a full commit SHA; the tag is in the trailing comment.
+name: security-ci
+
+on:
+  push:
+    branches: [integration, Backend_API]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'   # weekly re-scan: new advisories against unchanged code
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: '3.13'
+
+jobs:
+  tests:
+    name: Tests (backend, MCP, harness)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r mcp_server/requirements.txt -r digital_bazaar_harness/requirements.in
+      - name: Backend, RAG and integration tests
+        run: python -m pytest -q --junitxml=reports/pytest-backend.xml
+      - name: MCP server tests
+        if: success() || failure()
+        run: |
+          if [ -d mcp_server/tests ]; then python -m pytest -q mcp_server/tests --junitxml=reports/pytest-mcp.xml; fi
+      - name: Harness tests
+        if: success() || failure()
+        working-directory: digital_bazaar_harness
+        run: python -m unittest discover -s tests -v
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-reports
+          path: reports/
+          if-no-files-found: ignore
+
+  locked-environments:
+    name: Locked environment (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            lock: requirements.lock
+            command: python -m pytest -q tests
+          - name: mcp
+            lock: mcp_server/requirements.lock
+            command: python -m unittest discover -s mcp_server/tests -v
+          - name: harness
+            lock: digital_bazaar_harness/requirements.lock
+            command: cd digital_bazaar_harness && python -m unittest discover -s tests -v
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install the image's exact Linux lockfile
+        run: python -m pip install --require-hashes --only-binary=:all: -r "${{ matrix.lock }}"
+      - name: Check dependency closure and service tests
+        run: |
+          python -m pip check
+          ${{ matrix.command }}
+
+  secrets:
+    name: Secret scanning (gitleaks)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read   # gitleaks-action lists the PR's commits through the API
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # scan the full history, not just the last commit
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # personal-account repo: no GITLEAKS_LICENSE needed
+          GITLEAKS_ENABLE_COMMENTS: 'false'
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'true'
+
+  dependencies:
+    name: Dependency scanning (OSV-Scanner, pip-audit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: OSV-Scanner report (all lockfiles and requirement files, incl. frontend)
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        continue-on-error: true
+        with:
+          scan-args: |-
+            --format=json
+            --output=reports/osv-scanner.json
+            --recursive
+            ./
+      - name: OSV-Scanner gate
+        if: success() || failure()
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            --recursive
+            ./
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: success() || failure()
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: pip-audit (hash-locked dependency graphs)
+        if: success() || failure()
+        run: |
+          pip install pip-audit==2.10.1
+          mkdir -p reports
+          # Audit each complete hash-locked graph without invoking pip or downloading
+          # the optional torch/CUDA wheels. Core Linux installs are checked separately;
+          # the optional RAG image still needs target-machine verification.
+          status=0
+          for lock in requirements.lock requirements-rag.lock mcp_server/requirements.lock digital_bazaar_harness/requirements.lock; do
+            name=$(echo "$lock" | tr '/' '-' | sed 's/\.lock$//')
+            pip-audit -r "$lock" --require-hashes --disable-pip --desc -f json -o "reports/pip-audit-$name.json" || status=1
+            pip-audit -r "$lock" --require-hashes --disable-pip --desc || true
+          done
+          exit $status
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dependency-reports
+          path: reports/
+          if-no-files-found: ignore
+
+  supply-chain-policy:
+    name: Pinning and model-file checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Pinning gate (image digests, action SHAs, hashed lockfiles, model pins)
+        run: python scripts/check_pins.py --json reports/pins.json
+      - name: Model-file gate (safetensors only, no pickle loaders)
+        if: success() || failure()
+        run: python scripts/check_model_files.py --json reports/model-files.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: supply-chain-policy-reports
+          path: reports/
+          if-no-files-found: ignore
+
+  images:
+    name: Image scan + SBOM (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: backend,  build: true,  context: .,                      dockerfile: Dockerfile,                         args: '' }
+          - { name: mcp,      build: true,  context: .,                      dockerfile: mcp_server/Dockerfile,              args: '' }
+          - { name: harness,  build: true,  context: digital_bazaar_harness, dockerfile: digital_bazaar_harness/Dockerfile,  args: '' }
+          - { name: frontend, build: true,  context: frontend,               dockerfile: frontend/Dockerfile,                args: '' }
+          # Third-party runtime images from docker-compose.yml. Keep in sync when they are pinned by digest.
+          - { name: db,       build: false, image: 'postgres:16-alpine' }
+          - { name: ollama,   build: false, image: 'ollama/ollama:latest' }
+    env:
+      IMAGE: ${{ matrix.build && format('bazaar-{0}:ci', matrix.name) || matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build image
+        if: matrix.build
+        run: docker build ${{ matrix.args }} -f ${{ matrix.dockerfile }} -t "$IMAGE" ${{ matrix.context }}
+      - name: Pull image
+        if: ${{ !matrix.build }}
+        run: docker pull "$IMAGE"
+      - name: Trivy report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          format: json
+          output: reports/trivy-${{ matrix.name }}.json
+          exit-code: '0'
+          cache: 'true'
+      - name: Image SBOM (CycloneDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}
+          format: cyclonedx-json
+          output-file: sbom/image-${{ matrix.name }}.cdx.json
+          upload-artifact: false
+      - name: Trivy gate (fixable CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+          skip-setup-trivy: true
+          cache: 'true'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: image-${{ matrix.name }}
+          path: |
+            reports/
+            sbom/image-${{ matrix.name }}.cdx.json
+          if-no-files-found: ignore
+
+  sbom:
+    name: Source SBOM + AI-BOM
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Source SBOM (CycloneDX, all ecosystems in the repo)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: sbom/source.cdx.json
+          upload-artifact: false
+      - name: Check the maintained AI-BOM parses
+        run: python3 -c "import json; bom=json.load(open('sbom/ai-bom.cdx.json')); print(len(bom['components']), 'AI-BOM components')"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: |
+            sbom/source.cdx.json
+            sbom/ai-bom.cdx.json
