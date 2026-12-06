@@ -44,6 +44,10 @@ jobs:
         if: success() || failure()
         run: |
           if [ -d mcp_server/tests ]; then python -m pytest -q mcp_server/tests --junitxml=reports/pytest-mcp.xml; fi
+      - name: GPT Compose isolation contract
+        # Compose config validates without reading local secrets or contacting Docker.
+        if: success() || failure()
+        run: python -m pytest -q tests_deployment --junitxml=reports/pytest-compose.xml
       - name: Harness tests
         if: success() || failure()
         working-directory: digital_bazaar_harness

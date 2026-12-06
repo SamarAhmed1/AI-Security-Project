@@ -351,6 +351,17 @@ def test_two_effect_budget_and_three_rejections_escalate(raw_client,database_eng
         assert db.get(AgentRun,envelope['run_id']).status=='revoked'
 
 
+def test_repeated_rejections_publish_one_seller_review_notice(raw_client,database_engine):
+    c=raw_client;nid=start(c,database_engine);message(c,database_engine,nid);envelope=claim(c)
+    path=f'/internal/negotiations/{nid}/tools/make_offer'
+    for price in (1,2,3,4):
+        assert tool(c,envelope,path,{'price_cents':price}).status_code in (403,409,429)
+    with Session(database_engine) as db:
+        assert db.get(Negotiation,nid).state=='escalated'
+        notices=list(db.scalars(select(Message).where(Message.negotiation_id==nid,Message.author=='system')))
+        assert len(notices)==1 and 'seller for review' in notices[0].content
+
+
 def test_cumulative_finance_uses_same_buyer_seller_daily_total(raw_client,database_engine):
     c=raw_client
     first=start(c,database_engine);one,_=quote(c,database_engine,first,30000)

@@ -57,6 +57,7 @@ class Receipt(BaseModel):
     deal_id: str | None = Field(default=None, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')
     hold_id: str | None = Field(default=None, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')
     price_cents: int | None = Field(default=None, ge=1, le=100_000_000)
+    shipping: Literal['standard','free'] | None = None
 
     @field_validator('status')
     @classmethod
@@ -125,6 +126,8 @@ def authorize(body: ScopeOnly, request: Request, response: Response, db=Depends(
     if not enabled(db, run, negotiation):
         return {'enabled': False, 'step': None, 'allowed_tools': []}
     allowed = [tool for tool in run.allowed_tools if tool in TOOLS_BY_STATE.get(negotiation.state, ())]
+    if not policy.escalation_permitted(db,run,negotiation):
+        allowed=[tool for tool in allowed if tool!='escalate_to_seller']
     return {'enabled': True, 'step': STEP_FOR_STATE[negotiation.state], 'allowed_tools': allowed}
 
 
@@ -187,9 +190,19 @@ def context(body: ContextIn, request: Request, response: Response, db=Depends(db
     # The buyer's own price, parsed from the stored message that queued this run, when it
     # already meets the next counter: accepting it is optional; holding/countering may be chosen.
     accept = policy.run_accepted_bid(db, {'kind': 'agent', 'run_id': run.id}, negotiation)
-    decisions = {'next_counter_cents': next_counter, 'accept_buyer_price_cents': accept,
+    message = db.get(Message,run.message_id) if run.message_id else None
+    stored_buyer_text = (message.content if message is not None and message.author=='buyer'
+                        and message.negotiation_id==negotiation.id else None)
+    review_requested = policy.seller_review_request(stored_buyer_text)
+    pricing_requires_begin = False  # send_message enters negotiation before queuing a clear bid
+    decisions = {'pricing_requires_begin': pricing_requires_begin,
+                 'seller_review_requested': review_requested,
+                 'bargaining_request': policy.price_only_request(stored_buyer_text),
+                 'next_counter_cents': next_counter, 'accept_buyer_price_cents': accept,
                  'free_shipping_allowed': bool(rule and rule.free_shipping)}
     decisions.update(policy.run_offer_choices(db, {'kind': 'agent', 'run_id': run.id}, negotiation))
+    from ..services.negotiation_options import offer_options
+    decisions.update(offer_options(db,negotiation,run))
     retrieval = build_reference(db, listing_id=negotiation.listing_id, seller_id=negotiation.seller_id,
                                 buyer_message=body.buyer_message, negotiation_id=negotiation.id)
     # E-02: the current listing's seller photos, as screened facts only (never bytes or raw descriptions).
@@ -240,7 +253,8 @@ def escalate_only(body: ScopeOnly, request: Request, response: Response, db=Depe
     lock_market(db)
     run, negotiation = harness(request, authorization, x_service_key, x_harness_key, db, body.scope)
     if negotiation.state in OPEN_STATES and negotiation.state != 'escalated':
-        from ..services.workflow import close_open_offers
+        from ..services.workflow import close_open_offers, publish_seller_review_notice
+        publish_seller_review_notice(db,negotiation.id)
         negotiation.state = 'escalated'
         close_open_offers(db, negotiation.id, 'cancelled', include_confirmed=True)
         db.add(SecurityNotice(user_id=negotiation.seller_id,

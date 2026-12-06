@@ -113,6 +113,9 @@ def send_message(db,nid,body):
     db.add(message);db.flush()
     if negotiation.seller_taken_over:
         return save(db,message)
+    if negotiation.state=='qa' and policy.ordinary_bargaining_request(body.content):
+        negotiation.state='negotiating'
+        record(db,'negotiation_started',negotiation_id=nid,trigger='buyer_price_message',message_id=message.id)
     if policy.paused(db,negotiation):
         reply='The agent is paused. A seller can review this conversation.'
     else:
@@ -187,9 +190,16 @@ def create_offer(db,nid,body,*,bundle=False):
         choices = policy.run_offer_choices(db, db.info.get('actor', {}), negotiation)
         if choices is not None:
             policy.require(body.price_cents in choices['offer_choices_cents'])
+    previous=db.scalar(select(Offer).where(Offer.negotiation_id==nid,Offer.status=='open').order_by(Offer.id.desc()).limit(1))
+    shipping='standard'
+    if (previous is not None and previous.listing_ids==sorted(ids) and previous.shipping=='free'
+            and all(rule.free_shipping for rule in rules)
+            and previous.listing_versions=={str(item.id):item.version for item in listings}
+            and previous.rule_versions=={str(rule.listing_id):rule.version for rule in rules}):
+        shipping='free'  # retain an already approved term for the same items
     close_open_offers(db,nid,'superseded')
     negotiation.state='offer_open'
-    offer=Offer(negotiation_id=nid,listing_ids=sorted(ids),price_cents=body.price_cents,
+    offer=Offer(negotiation_id=nid,listing_ids=sorted(ids),price_cents=body.price_cents,shipping=shipping,
                 listing_versions={str(item.id):item.version for item in listings},
                 rule_versions={str(rule.listing_id):rule.version for rule in rules})
     db.add(offer);db.flush()
@@ -377,6 +387,14 @@ def pay_deal(db,did):
     return save(db,deal)
 
 
+def publish_seller_review_notice(db,nid):
+    """Trusted handoff acknowledgement, committed before run credentials are revoked."""
+    message=Message(negotiation_id=nid,author='system',
+                    content='This conversation has been sent to the seller for review. You can continue here with the seller, or start a new conversation.')
+    db.add(message);db.flush()
+    record(db,'seller_review_notice_published',negotiation_id=nid,message_id=message.id)
+
+
 def escalate(db,nid,body):
     lock_market(db)
     negotiation=require(db,Negotiation,nid)
@@ -391,6 +409,8 @@ def escalate(db,nid,body):
         excerpt=buyer_message.content if buyer_message else '',
     )
     call_integration(ports.notifications.escalation, notification_request)
+    if negotiation.state!='escalated':
+        publish_seller_review_notice(db,nid)
     negotiation.state='escalated';close_open_offers(db,nid,'cancelled',include_confirmed=True);revoke_runs(db,nid)
     db.add(SecurityNotice(user_id=negotiation.seller_id,message='A buyer negotiation needs your review.'))
     record(db,'escalation',negotiation_id=nid,issue=body.issue)

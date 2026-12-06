@@ -164,6 +164,18 @@ def test_tampered_or_other_extractor_facts_are_not_served(raw_client, database_e
     assert agent_view(c, database_engine, nid)['seller_image_descriptions'] == []
 
 
+@pytest.mark.parametrize('extract', [None, faithful])
+def test_other_vision_model_photos_are_not_served(raw_client,database_engine,vision,extract):
+    c=raw_client;nid=start(c,database_engine)
+    configure(database_engine,vision,extract)
+    vision.next='A Canon camera with a strap.'
+    receipt=upload(c,database_engine).json()
+    assert receipt['status']=='ok'
+    assert agent_view(c,database_engine,nid)['seller_image_descriptions']
+    vision.name='openai-vision:new-model'
+    assert agent_view(c,database_engine,nid)['seller_image_descriptions']==[]
+
+
 # ---------- input validation ----------
 
 @pytest.mark.parametrize('data,mime', [
@@ -303,7 +315,7 @@ def test_malformed_or_unsafe_legacy_facts_fail_closed(database_engine, vision, f
         digest = facts_hash(facts)
     except ValueError:
         digest = 'invalid'
-    image = SimpleNamespace(id=1, status='ok', extractor=None, facts=facts, facts_hash=digest)
+    image = SimpleNamespace(id=1, status='ok', extractor=None, facts=facts, facts_hash=digest, vision_model=vision.name)
     assert agent_descriptions([image]) == []
 
 

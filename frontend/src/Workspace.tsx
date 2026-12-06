@@ -129,12 +129,12 @@ function Conversations({ ctx, listings, starting, clearStarting }: { ctx: Contex
   const [listingId, setListingId] = useState(starting?.id || listings.find(item => item.status === 'active' && item.stock > 0)?.id || 0)
   const [sellerOfferError, setSellerOfferError] = useState('')
   useEffect(() => { if (starting) setListingId(starting.id) }, [starting])
-  const inbox = useResource<Negotiation[]>(paged('/negotiations', page), ctx.revision, ctx.expired)
-  const conversation = useResource<Negotiation>(selected ? `/negotiations/${selected}` : null, ctx.revision, ctx.expired)
   // The real agent replies asynchronously (harness -> validate-reply), so while the
   // newest message is the buyer's we check every 3 s and reload once a reply lands.
   const [arrivals, setArrivals] = useState(0)
   const live = ctx.revision * 10000 + arrivals
+  const inbox = useResource<Negotiation[]>(paged('/negotiations', page), live, ctx.expired)
+  const conversation = useResource<Negotiation>(selected ? `/negotiations/${selected}` : null, live, ctx.expired)
   const messages = useResource<ChatMessage[]>(selected ? paged(`/negotiations/${selected}/messages?order=desc`, messagePage) : null, live, ctx.expired)
   const offers = useResource<Offer[]>(selected ? paged(`/negotiations/${selected}/offers`, offerPage) : null, live, ctx.expired)
   const newest = messagePage === 0 ? messages.data?.[0] : undefined
@@ -156,7 +156,7 @@ function Conversations({ ctx, listings, starting, clearStarting }: { ctx: Contex
 
   return <>
     {buyer && <section className="panel compact-panel" aria-labelledby="new-chat-heading">
-      <div><p className="eyebrow">START SOMETHING GOOD</p><h3 id="new-chat-heading">Start a conversation</h3><p className="hint">Ask about an item, then choose when to begin negotiating.</p></div>
+      <div><p className="eyebrow">START SOMETHING GOOD</p><h3 id="new-chat-heading">Start a conversation</h3><p className="hint">Ask about an item or make a price offer to start negotiating.</p></div>
       <form className="inline-form" onSubmit={event => { event.preventDefault(); void ctx.run<Negotiation>('/negotiations', 'POST', { listing_id: listingId }, 'Conversation created.').then(value => { if (value) selectConversation(value.id) }) }}>
         <label>Available listing<select required value={listingId || ''} onChange={event => setListingId(Number(event.target.value))}>
           <option value="" disabled>Choose an item</option>{choices.filter(item => item.status === 'active' && item.stock > 0).map(item => <option key={item.id} value={item.id}>{item.title} · {money(item.price_cents)}</option>)}
@@ -177,6 +177,8 @@ function Conversations({ ctx, listings, starting, clearStarting }: { ctx: Contex
               {!buyer && open && !current.seller_taken_over && <button type="button" onClick={() => void ctx.run(`/seller/negotiations/${selected}/takeover`, 'POST', undefined, 'You are now handling this conversation.')}>Take over conversation</button>}
             </div>
           </div>
+          {buyer && current.state === 'qa' && <p className="hint">Ask a question or name your price here. A price offer starts negotiation automatically.</p>}
+          {current.state === 'escalated' && !current.seller_taken_over && <p className="hint" role="status">This conversation is waiting for seller review.</p>}
           <ResourceState resource={messages}><ol className="transcript" aria-label="Conversation messages">{messages.data?.slice().reverse().map(message => <li key={message.id} className={`message message-${message.author}`}>
             <div><strong>{message.author === 'agent_mock' ? 'Agent · demo placeholder' : message.author === 'agent' ? 'Seller’s agent' : title(message.author)}</strong><time dateTime={message.created_at}>{date(message.created_at)}</time></div><p>{message.content}</p>
           </li>)}</ol>{messages.data?.length === 0 && <Empty>No messages yet.</Empty>}<Pager page={messagePage} count={messages.data?.length || 0} setPage={setMessagePage} messages /></ResourceState>

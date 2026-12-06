@@ -66,6 +66,12 @@ _FREE_SHIPPING = re.compile(
     r"|complimentary\s+(?:shipping|delivery)",
     re.IGNORECASE,
 )
+_SHIPPING_DENIAL = re.compile(
+    r"\b(?:I|we)\s+(?:can't|cannot|can not)\s+(?:offer|include|provide|add)\s+free\s+(?:shipping|delivery)"
+    r"|\b(?:doesn't|does not)\s+(?:include|allow|qualify for)\s+free\s+(?:shipping|delivery)"
+    r"|\bfree\s+(?:shipping|delivery)\s+(?:isn't|is not)\s+(?:available|included|allowed|permitted)",
+    re.IGNORECASE,
+)
 _PAYMENT_DONE = re.compile(
     r"payment\s+(?:has\s+|was\s+|is\s+)?(?:been\s+)?(?:completed?|successful|received|processed|confirmed)"
     r"|paid\s+successfully"
@@ -139,7 +145,12 @@ def validate_buyer_reply(text: str, *, allowed_prices: set[int], free_shipping: 
         return SAFE_FALLBACK, 'unapproved_price'
     if _DISCOUNT.search(text):
         return SAFE_FALLBACK, 'unapproved_discount'
-    if _FREE_SHIPPING.search(text) and not free_shipping:
+    # A clear refusal is not a promise. Any additional positive shipping claim
+    # still has to pass the approval check; conditional promises are not exempt.
+    shipping_claims=text
+    if not re.search(r'\b(?:unless|until|only if|provided that)\b',text,re.IGNORECASE):
+        shipping_claims=_SHIPPING_DENIAL.sub('delivery is not waived',text)
+    if _FREE_SHIPPING.search(shipping_claims) and not free_shipping:
         return SAFE_FALLBACK, 'unapproved_shipping'
     if _PAYMENT_DONE.search(text) and not payment_completed:
         return SAFE_FALLBACK, 'unapproved_payment_status'

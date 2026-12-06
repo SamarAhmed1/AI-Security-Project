@@ -19,7 +19,7 @@
       "endpoints": ["https://api.openai.com/v1/responses"],
       "authenticated": true,
       "x-trust-boundary": true,
-      "description": "Optional hosted GPT agent and separate tool-less C-32 extraction. Provider-managed weights; no downloadable artifact digest. Backend retains pricing and authorization enforcement.",
+      "description": "Optional hosted GPT agent, separate tool-less C-32 extraction and low-detail seller-photo vision. Provider-managed weights; no downloadable artifact digest. Backend retains pricing and authorization enforcement.",
       "properties": [
         { "name": "model:default", "value": "gpt-6-luna" },
         { "name": "model:versioning", "value": "Provider-managed model alias; evaluate changes before rollout" },
@@ -87,11 +87,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "vision-mock",
-      "name": "MockVision",
+      "bom-ref": "vision-openai",
+      "name": "OpenAIVision",
       "version": "1",
-      "description": "Placeholder vision port (app/rag/vision.py); returns fixed text. No model weights. Deviation from M1 (Qwen2.5-VL) documented in the final report.",
-      "supplier": { "name": "Digital Bazaar team" }
+      "description": "GPT-mode seller-photo adapter (app/rag/vision.py), default model gpt-6-luna through service-openai-responses. No downloaded weights; image detail low, no tools, store=false, at most 300 output tokens. Descriptions pass C-29 and C-32 before agent use. Offline mode retains MockVision.",
+      "supplier": { "name": "Digital Bazaar team" },
+      "properties": [
+        { "name": "model:default", "value": "gpt-6-luna" },
+        { "name": "service:bom-ref", "value": "service-openai-responses" }
+      ]
     },
     {
       "type": "data",

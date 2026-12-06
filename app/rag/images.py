@@ -78,6 +78,8 @@ def agent_descriptions(images) -> list[dict]:
     for image in images:
         if image.status != 'ok' or not isinstance(image.facts, dict):
             continue
+        if getattr(image, 'vision_model', None) != pipeline.vision.name:
+            continue  # mock/other vision output needs re-uploading under the current model
         try:
             valid_hash = image.facts_hash == facts_hash(image.facts)
         except (TypeError, ValueError):

@@ -54,9 +54,8 @@ def claim(db):
                                .order_by(Message.id.desc()).limit(20)))
         messages=[{'author':row.author,'content':row.content[:2000]} for row in reversed(history)]
         item=db.get(Listing,negotiation.listing_id);rule=db.get(SellerRule,item.id)
-        ladder=[(item.price_cents*percent+99)//100 for percent in (100,95,90,85,80)]
         verdicts=policy.budget(db,negotiation).verdicts
-        next_counter=ladder[min(verdicts,4)] if rule and ladder[min(verdicts,4)]>=policy.effective_minimum(item,rule) else None
+        next_counter=policy.next_counter(item,rule,verdicts) if rule else None
         # Closing events have no buyer text. Expose only the scoped confirmed
         # offer ID; the backend retains and validates the confirmation token.
         confirmed_offer_id = db.scalar(select(Offer.id).where(
@@ -93,7 +92,9 @@ def reject_run(db,run,negotiation):
         return
     negotiation.rejected_tools+=1
     if negotiation.rejected_tools>=3:
-        from .workflow import close_open_offers
+        from .workflow import close_open_offers, publish_seller_review_notice
+        if negotiation.state!='escalated':
+            publish_seller_review_notice(db,negotiation.id)
         negotiation.state='escalated'
         close_open_offers(db,negotiation.id,'cancelled',include_confirmed=True)
         for candidate in db.scalars(select(AgentRun).where(AgentRun.negotiation_id==negotiation.id)):
@@ -174,6 +175,8 @@ def execute(db,context,tool,body,model,operation):
     if (tool not in run.allowed_tools or tool not in TOOLS_BY_STATE.get(negotiation.state,())
             or (negotiation.seller_taken_over and tool!='escalate_to_seller')):
         denied(HTTPException(403,'Tool is not permitted in the current step'))
+    if tool=='escalate_to_seller' and not policy.escalation_permitted(db,run,negotiation):
+        denied(HTTPException(409,'An ordinary price bid must be negotiated, not escalated'))
     run.effects+=1  # Reserve attempts, not only successful writes.
     policy.cleanup_holds(db)
     if tool in ('make_offer','create_bundle'):

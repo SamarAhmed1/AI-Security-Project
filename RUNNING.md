@@ -26,8 +26,9 @@ simulated payment and shipment. No confirmation token is sent to the model.
 
 The GPT profile uses the Responses API for the agent and a separate tool-less
 product-fact extractor. Backend price, scope, confirmation and authorization
-checks still decide which actions are allowed. Seller photo recognition remains
-the existing mock vision adapter. Seller text and buyer messages are sent to
+checks still decide which actions are allowed. GPT mode enables real seller-photo
+vision with `RAG_VISION=openai` (`RAG_VISION_MODEL` defaults to `OPENAI_MODEL`).
+Ollama mode retains `MockVision`. Seller photos, seller text and buyer messages are sent to
 OpenAI; service keys, reserve prices and payment-confirmation tokens stay local.
 Requests set `store=false`; this does not promise zero provider retention.
 
@@ -57,8 +58,21 @@ listings are available under the new extractor identity:
 docker compose --env-file .local/compose/openai.env -f docker-compose.yml -f compose.openai.yml exec backend python -m app.rag.reindex
 ```
 
-Existing seller photos extracted with Qwen need re-uploading to obtain GPT-screened
-facts; they remain excluded from agent context until then.
+Existing seller photos described by MockVision, another vision model or another
+extractor need re-uploading; they remain excluded from agent context until then.
+Vision uses low image detail, no tools and a 300-token output cap. Printed text is
+untrusted: the vision prompt forbids transcription, and C-29/C-32 screen its output.
+The agent receives only checked facts, never photo bytes or raw vision descriptions.
+
+The GPT harness joins `private` and its own `egress` network. It does not share a
+network with the frontend and publishes no host port. The backend retains its
+existing `public` connection for the frontend and hosted-model calls. Docker
+networks do not restrict outbound traffic to `api.openai.com`; an outbound proxy
+would be needed for that restriction. The unused legacy `buyer_images` table is
+retained for compatibility; buyer photo-upload routes remain removed.
+
+Verify the merged network contract without keys or a running Docker daemon:
+`python -m pytest -q tests_deployment` (requires the Docker Compose CLI).
 
 To prepare without a key or network call, run `.\scripts\openai.ps1 prepare`.
 `check` performs a small paid connection check; `configure` makes no API call.
@@ -186,6 +200,16 @@ Then the frontend as usual (`.\scripts\frontend.ps1`, http://127.0.0.1:5173).
 
 ## Negotiation choices
 
+New conversations begin in Q&A mode. A clear buyer price proposal automatically
+starts negotiation before the backend issues that message's agent capability;
+the **Begin negotiating** button remains optional. Product questions stay in Q&A.
+An ordinary price proposal cannot invoke seller escalation, and the pricing
+planner must choose an allowed acceptance, counter or hold instead of unrelated
+tools. An explicit request to speak to a human still permits seller review.
+Seller escalation publishes a fixed backend notice in the same
+transaction as revocation, so the buyer still sees the handoff after the agent
+loses permission to write. The workspace refreshes its state when replies arrive.
+
 The backend publishes `offer_choices_cents` and `open_offer_cents` for each served run.
 The agent chooses whether to counter, accept an eligible buyer bid, hold the existing
 price, ask a useful question, or escalate. For pricing requests, the model first selects a
@@ -203,10 +227,30 @@ backend price eligibility and authorization remain enforced independently.
 New single-listing offers must match the published choices. Those choices preserve the
 run's frozen ladder step, reserve/discount limits, exact-bid exception, cooldown,
 5% concession rule and shared verdict budget. A refused attempt cannot unlock a lower
-step within that run. The model never sees the seller's reserve. For example, with
+step within that run. Once the next percentage would cross the seller's limit,
+the ladder stops at its last permitted rung instead of discarding valid offers.
+The shared limit of five attempts still applies; after it is exhausted the agent
+can discuss the item and hold a valid price without automatically handing off.
+The model never sees the seller's reserve. For example, with
 $300 open and a $290 eligible bid, it may accept $290 or hold $300; a $295 counter
 remains disallowed by the existing ladder/concession rules. Calls without served
 context keep the existing ladder-only restrictions and cannot use the buyer-bid exception.
+
+Approved offers receive varied, backend-validated acknowledgements that ask a natural
+follow-up instead of repeating a workspace instruction. A successful price or shipping
+write ends that run, avoiding another model call just to acknowledge the offer.
+Validated assistant replies enter the conversation history so the agent can avoid
+repeating an accessory suggestion.
+
+The agent can suggest an optional accessory bundle from the same seller's active,
+in-stock listings. It creates the bundle only when the buyer requests it; bundle
+prices still follow the combined listing ladder and seller minimums. Accessory labels
+come from screened product facts, not raw seller titles. Free shipping can be a
+concession instead of another price reduction, but it is announced only after the
+backend approves the shipping change. Every component of a bundle must permit it.
+Approved free shipping carries over when repricing the same items with unchanged
+rules; changing the items starts with standard delivery. Shipping currently supports
+standard or free terms, not arbitrary monetary shipping discounts.
 
 ## Tests
 

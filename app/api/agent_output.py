@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from ..database import db_session
-from ..models import AgentRun, Deal, Listing, Message, Negotiation, Offer, SellerRule, now
+from ..models import AgentHistoryEvent, AgentRun, Deal, Listing, Message, Negotiation, Offer, now
 from ..security import agent_identity as identity
 from ..security.agent_identity import check_service
 from ..security.authentication import digest, utc
@@ -117,12 +117,11 @@ def validate_reply(
     deal = db.scalar(select(Deal).join(Offer, Deal.offer_id == Offer.id).where(
         Offer.negotiation_id == negotiation.id,
     ))
-    rule = db.get(SellerRule, negotiation.listing_id)
     allowed_prices = {listing.price_cents} if listing else set()
     allowed_prices.update(offer.price_cents for offer in offers)
     if deal:
         allowed_prices.add(deal.price_cents)
-    free_shipping = any(offer.shipping == 'free' for offer in offers) or bool(rule and rule.free_shipping)
+    free_shipping = any(offer.shipping == 'free' for offer in offers)
     payment_completed = bool(deal and deal.status == 'completed')
 
     text, result = validate_buyer_reply(
@@ -133,6 +132,7 @@ def validate_reply(
     )
     message = Message(negotiation_id=negotiation.id, author='agent', content=text)
     db.add(message)
+    db.add(AgentHistoryEvent(negotiation_id=negotiation.id,run_id=run.id,kind='assistant',payload={'text':text[:600]}))
     db.flush()
     run.status = 'completed'
     record(

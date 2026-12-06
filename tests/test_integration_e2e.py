@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.integrations import ports
-from app.models import AgentHistoryEvent, BuyerConfirmation, Deal, Event, Listing, Message, Negotiation, Offer, RagChunk
+from app.models import AgentHistoryEvent, AgentRun, BuyerConfirmation, Deal, Event, Listing, Message, Negotiation, Offer, RagChunk
 from app.rag import runtime
 from app.rag.embeddings import HashEmbedder
 from app.rag.vision import MockVision
@@ -158,16 +158,16 @@ def test_buyer_message_runs_through_the_whole_stack(stack, raw_client, database_
     result = build(model).once()
 
     assert result['status'] == 'completed', result
-    assert transcript(database_engine, nid)[-1] == ('agent', 'I can offer the camera for $300.00.')
+    assert transcript(database_engine,nid)[-1][0]=='agent' and '$300.00' in transcript(database_engine,nid)[-1][1]
     with Session(database_engine) as db:
         offer = db.scalar(select(Offer).where(Offer.negotiation_id == nid))
         assert offer and offer.price_cents == 30000
         kinds = [e.kind for e in db.scalars(select(AgentHistoryEvent).where(AgentHistoryEvent.negotiation_id == nid))]
-        assert kinds == ['buyer', 'action']
+        assert kinds == ['buyer', 'action', 'assistant']
     # The model saw quarantined RAG fields and the negotiating-step tools, never the reserve.
     shown = model.seen[0]['messages'][1]['content']
     assert 'Shutter fires at all speeds' in shown and '24000' not in shown and 'reserve' not in shown.lower()
-    assert model.seen[0]['tools'] == ['create_bundle', 'escalate_to_seller', 'make_offer', 'update_listing']
+    assert model.seen[0]['tools'] == ['create_bundle', 'make_offer', 'update_listing']
     for kind in ('agent_run_claimed', 'agent_context_served', 'rag_retrieved', 'harness_tool_event',
                  'tool_allowed', 'agent_reply_published', 'agent_run_completed'):
         assert events(database_engine, kind), kind
@@ -183,18 +183,19 @@ def test_duplicate_approved_offer_publishes_receipt_without_second_write(stack, 
     nid = buyer_says(raw_client, database_engine, 'Please make an offer.')
     result = build(model).once()
     assert result['status'] == 'completed', result
-    expected = f'An offer of ${price // 100}.{price % 100:02d} is ready. You can confirm it in the workspace.'
-    assert transcript(database_engine, nid)[-1] == ('agent', expected)
+    author,text=transcript(database_engine,nid)[-1]
+    assert author=='agent' and f'${price // 100}.{price % 100:02d}' in text
+    assert 'confirm it in the workspace' not in text
     with Session(database_engine) as db:
         offers = list(db.scalars(select(Offer).where(Offer.negotiation_id == nid)))
         assert len(offers) == 1 and offers[0].price_cents == price
-    assert any(e.details.get('reason') == 'duplicate' for e in events(database_engine, 'harness_tool_event'))
+    assert len(model.seen)==1  # no second model call can repeat an approved price write
     assert len(events(database_engine, 'agent_reply_published')) == 1
 
 
 def test_agent_can_hold_open_offer_instead_of_accepting_eligible_bid(stack, raw_client, database_engine):
     build, _ = stack
-    model = ScriptedModel(tool_call('make_offer', price_cents=30000), reply('The offer is $300.00.'),
+    model = ScriptedModel(tool_call('make_offer', price_cents=30000),
                           reply('The offer remains $300.00. You can confirm it in the workspace.'))
     nid = buyer_says(raw_client, database_engine, 'Please offer the camera at $300.')
     poller = build(model)
@@ -230,14 +231,54 @@ def test_structured_planner_can_hold_then_accept_through_real_backend(stack, raw
     assert poller.once()['status'] == 'completed'
     buyer_says(raw_client, database_engine, 'Would you take $290? I am undecided.', nid=nid)
     assert poller.once()['status'] == 'completed'
-    assert 'keeping the current offer at $300.00' in transcript(database_engine, nid)[-1][1]
+    assert '$300.00' in transcript(database_engine, nid)[-1][1]
     advance_cooldown(database_engine, nid)
     buyer_says(raw_client, database_engine, 'I am ready to confirm $290 now.', nid=nid)
     assert poller.once()['status'] == 'completed'
-    assert 'An offer of $290.00 is ready.' in transcript(database_engine, nid)[-1][1]
+    assert '$290.00' in transcript(database_engine, nid)[-1][1]
     with Session(database_engine) as db:
         offers = list(db.scalars(select(Offer).where(Offer.negotiation_id == nid).order_by(Offer.id)))
         assert [o.price_cents for o in offers] == [30000, 29000]
+
+
+def test_shipping_is_a_real_concession_without_another_price_cut(stack,raw_client,database_engine):
+    class ShippingStrategy(ScriptedModel):
+        def __init__(self): super().__init__()
+        def plan_strategy(self,data,timeout):
+            decisions=data['reference']['policy_decisions']
+            if decisions.get('open_offer') is None:
+                return {'action':'counter','price_cents':30000,'next_option':'bundle'}
+            assert decisions['free_shipping_allowed'] is True
+            return {'action':'shipping'}
+    build,_=stack
+    nid=buyer_says(raw_client,database_engine,'I can offer 260.')
+    poller=build(ShippingStrategy())
+    assert poller.once()['status']=='completed'
+    assert 'bundle' in transcript(database_engine,nid)[-1][1]
+    buyer_says(raw_client,database_engine,'Could you include free shipping instead?',nid=nid)
+    assert poller.once()['status']=='completed'
+    assert 'free shipping' in transcript(database_engine,nid)[-1][1]
+    with Session(database_engine) as db:
+        offers=list(db.scalars(select(Offer).where(Offer.negotiation_id==nid)))
+        assert len(offers)==1 and offers[0].price_cents==30000 and offers[0].shipping=='free'
+        history=list(db.scalars(select(AgentHistoryEvent).where(AgentHistoryEvent.negotiation_id==nid,AgentHistoryEvent.kind=='action')))
+        assert history[-1].payload['receipt']['shipping']=='free'
+
+
+def test_disallowed_bundle_shipping_gets_a_truthful_reply_without_another_price_write(stack,raw_client,database_engine):
+    from test_agent_business_security import quote
+    build,_=stack
+    human(raw_client,database_engine,1)
+    nid=raw_client.post(P+'/negotiations',json={'listing_id':1}).json()['id']
+    oid,_=quote(raw_client,database_engine,nid,58500,ids=[1,2])
+    buyer_says(raw_client,database_engine,'Can you include free shipping on this bundle too?',nid=nid)
+    model=ScriptedModel()
+    assert build(model).once()['status']=='completed'
+    assert not model.seen
+    assert 'standard terms' in transcript(database_engine,nid)[-1][1]
+    with Session(database_engine) as db:
+        offers=list(db.scalars(select(Offer).where(Offer.negotiation_id==nid)))
+        assert len(offers)==1 and offers[0].id==oid and offers[0].shipping=='standard'
 
 
 @pytest.mark.parametrize('finance_required', [False, True])
@@ -265,7 +306,7 @@ def test_confirmed_purchase_completes_without_another_buyer_message(stack, raw_c
         response = raw_client.post(P + f'/finance/approvals/{deal_id}', json={'approved': True})
         assert response.status_code == 200, response.text
     assert poller.once()['status'] == 'completed'
-    assert len(model.seen) == 2  # closing needs no model interpretation or new buyer message
+    assert len(model.seen) == 1  # approved offer acknowledgement and closing need no further model calls
     with Session(database_engine) as db:
         assert db.get(Negotiation, nid).state == 'completed'
         assert db.get(Listing, 1).stock == 0
@@ -341,6 +382,64 @@ def test_model_failure_publishes_fixed_fallback(stack, raw_client, database_engi
     result = build(Broken()).once()
     assert result['status'] == 'error'
     assert transcript(database_engine, nid)[-1] == ('agent', FALLBACK)
+
+
+def test_qa_product_question_exposes_step_without_authorizing_an_offer(stack, raw_client, database_engine):
+    build, _ = stack
+    human(raw_client, database_engine, 1)
+    nid = raw_client.post(P + '/negotiations', json={'listing_id': 1}).json()['id']
+    assert raw_client.post(P + f'/negotiations/{nid}/messages', json={'content':'Does this camera use 35mm film?'}).status_code == 200
+    model = ScriptedModel(reply('It uses film.'))
+    assert build(model).once()['status'] == 'completed'
+    assert '"negotiation_step": "qa"' in model.seen[0]['messages'][1]['content']
+    assert 'make_offer' not in model.seen[0]['tools']
+    with Session(database_engine) as db:
+        assert db.get(Negotiation, nid).state == 'qa'
+        assert not db.scalar(select(Offer).where(Offer.negotiation_id == nid))
+
+
+def test_price_request_starts_negotiating_and_counters_without_manual_begin(stack, raw_client, database_engine):
+    build, _ = stack
+    human(raw_client, database_engine, 1)
+    nid = raw_client.post(P + '/negotiations', json={'listing_id': 1}).json()['id']
+    assert raw_client.post(P + f'/negotiations/{nid}/messages', json={'content':'Hello I want this camera for 260'}).status_code == 200
+    model = ScriptedModel(tool_call('make_offer',price_cents=30000),reply('An offer of $300.00 is ready.'))
+    assert build(model).once()['status'] == 'completed'
+    assert '"negotiation_step": "negotiating"' in model.seen[0]['messages'][1]['content']
+    assert 'escalate_to_seller' not in model.seen[0]['tools']
+    with Session(database_engine) as db:
+        assert db.get(Negotiation, nid).state == 'offer_open'
+        assert db.scalar(select(Offer).where(Offer.negotiation_id == nid)).price_cents == 30000
+    assert transcript(database_engine,nid)[-1][0]=='agent'
+
+
+def test_escalation_publishes_notice_even_though_run_is_revoked(stack, raw_client, database_engine):
+    build, _ = stack
+    model = ScriptedModel(tool_call('escalate_to_seller', issue_type='buyer_request'))
+    nid = buyer_says(raw_client, database_engine, 'Please ask the seller to review this.')
+    result = build(model).once()
+    assert result['status'] == 'completed', result
+    messages = transcript(database_engine, nid)
+    assert messages[-1][0] == 'system' and 'seller for review' in messages[-1][1]
+    assert len([m for m in messages if m[0] == 'system']) == 1
+    assert not any(text == FALLBACK for _, text in messages)
+    with Session(database_engine) as db:
+        assert db.get(Negotiation, nid).state == 'escalated'
+        assert all(run.status == 'revoked' for run in db.scalars(select(AgentRun).where(AgentRun.negotiation_id == nid)))
+    # Backend records the action atomically; no post-revocation bridge calls.
+    assert any(e.details['tool'] == 'escalate_to_seller' for e in events(database_engine, 'tool_allowed'))
+    assert len(model.seen) == 0
+
+
+def test_explicit_seller_review_does_not_depend_on_model_choice(stack, raw_client, database_engine):
+    build, _ = stack
+    model = ScriptedModel()
+    nid = buyer_says(raw_client, database_engine, 'I want to speak to a human seller about the price.')
+    assert build(model).once()['status'] == 'completed'
+    assert model.seen == []
+    assert transcript(database_engine, nid)[-1][0] == 'system'
+    with Session(database_engine) as db:
+        assert db.get(Negotiation, nid).state == 'escalated'
 
 
 def test_tool_outside_step_is_blocked_before_dispatch(stack, raw_client, database_engine):

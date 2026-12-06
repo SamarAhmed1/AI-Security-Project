@@ -1,7 +1,7 @@
 import unittest
 import json
 from unittest.mock import patch
-from harness import Harness, Scope, Ollama
+from harness import Harness, Scope, Ollama, offer_reply
 class Backend:
     def __init__(self): self.events=[]; self.logs=[]; self.enabled=True; self.step='negotiating'; self.hist={}
     def authorize(self,s): return {'enabled':self.enabled,'step':self.step,'allowed_tools':['make_offer','create_bundle','accept_deal']}
@@ -20,6 +20,39 @@ class Model:
 def call(n='make_offer',a=None): return {'role':'assistant','tool_calls':[{'function':{'name':n,'arguments':a if a is not None else {'price_cents':27000}}}]}
 FINAL={'role':'assistant','content':'Done'}
 class Tests(unittest.TestCase):
+    def test_offer_language_varies_without_inventing_prices_or_confirmation_claims(self):
+        texts={offer_reply(Scope('b','l','s','n',f'run{i}','m','secret'),{'price_cents':28500},'counter') for i in range(12)}
+        self.assertGreater(len(texts),1)
+        self.assertTrue(all('$285.00' in text and 'confirm it in the workspace' not in text for text in texts))
+        self.assertNotIn('free shipping',offer_reply(Scope('b','l','s','n','r','m','s'),{'price_cents':28500},'shipping'))
+
+    def test_bundle_suggestion_is_optional_and_does_not_include_the_item(self):
+        scope=Scope('b','l','s','n','r','m','s')
+        decisions={'bundle_options':[{'add_on_label':'lens'}]}
+        text=offer_reply(scope,{'price_cents':28500},'counter','bundle',decisions)
+        self.assertIn('we can look at a bundle',text)
+        self.assertIn('a lens',text)
+        self.assertNotIn('lens is included',text)
+        repeated=offer_reply(scope,{'price_cents':28500},'counter','bundle',decisions,[{'kind':'assistant','text':text}])
+        self.assertNotIn('bundle',repeated)
+
+    def test_shipping_strategy_only_uses_the_backend_offer_and_requires_permission(self):
+        for permitted in (True,False):
+            with self.subTest(permitted=permitted):
+                self.setup_run([])
+                reference={'policy_decisions':{'open_offer_cents':30000,'offer_choices_cents':[],
+                    'free_shipping_allowed':permitted,'bargaining_request':True,
+                    'open_offer':{'offer_id':'7','price_cents':30000,'shipping':'standard','listing_ids':['1']}}}
+                state={'enabled':True,'step':'approved_offer_open','allowed_tools':['make_offer','set_shipping_terms']}
+                with patch.object(self.b,'authorize',return_value=state),patch.object(self.b,'context',return_value=reference), \
+                     patch.object(self.m,'plan_strategy',create=True,return_value={'action':'shipping'}), \
+                     patch.object(self.d,'call',return_value={'status':'approved','offer_id':'7','price_cents':30000,'shipping':'free'}) as dispatch:
+                    result=self.h.run(self.s,'Can we do something about the price?')
+                self.assertEqual(result['status'],'completed')
+                self.assertEqual(dispatch.call_count,1 if permitted else 0)
+                self.assertEqual('free shipping' in result['response'],permitted)
+                if permitted:
+                    self.assertEqual(dispatch.call_args.args[1:3],('set_shipping_terms',{'offer_id':'7','shipping_option':'free'}))
     def setup_run(self,outputs):
         self.b=Backend(); self.d=Dispatch(); self.m=Model(outputs); self.h=Harness(self.b,self.d,self.m); self.s=Scope('b','l','s','n','r','m','SECRET')
     def test_loop(self):
@@ -41,7 +74,7 @@ class Tests(unittest.TestCase):
         self.assertIn('$270.00', result['response'])
         self.assertEqual(dispatch.call_count, 1)
         publish.assert_called_once_with(self.s, result['response'])
-        self.assertEqual(self.b.logs[-1]['reason'], 'duplicate')
+        self.assertEqual(len(self.m.inputs),1)  # verified approval ends the turn before another model write
     def test_duplicate_without_verified_approval_keeps_failure(self):
         for status in ('rejected','pending_approval','error'):
             with self.subTest(status=status):

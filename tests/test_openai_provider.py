@@ -150,3 +150,13 @@ def test_gpt_strategy_cannot_invent_a_counter_outside_the_catalog():
             'offer_choices_cents':[28500],'open_offer_cents':30000}}}
     with pytest.raises(ValueError):
         OpenAIModel(client=client).plan_strategy(data, 3)
+
+
+def test_plain_bargaining_with_prices_cannot_choose_unrelated_tool_path():
+    client=Mock(model='test-model')
+    client.structured.return_value={'action':'handle_non_price_request'}
+    data={'buyer':'I want this for 260','reference':{'policy_decisions':{
+        'bargaining_request':True,'offer_choices_cents':[30000],'open_offer_cents':None}}}
+    with pytest.raises(ValueError):
+        OpenAIModel(client=client).plan_strategy(data,3)
+    assert client.structured.call_args.args[1]['properties']['action']['enum']==['make_counter_offer']

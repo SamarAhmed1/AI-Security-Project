@@ -13,6 +13,42 @@ LADDER_PERCENTS = (100, 95, 90, 85, 80)
 # One plain amount in the buyer's own message ("250", "$1,200", "340.50").
 # Numbers glued to letters or % ("2nd", "10%", "4k") are not prices.
 _AMOUNT = re.compile(r'(?<![\w.$])\$?(\d{1,3}(?:,\d{3})+|\d{1,7})(?:\.(\d{2}))?(?![\w%])')
+_PRICE_REQUEST = re.compile(r'\b(?:price|pricing|budget|discount|negotiate|negotiating|bargain|bundle)\b|'
+                            r'\b(?:offer|pay|spend|take|accept|do|sell|give)\b.{0,60}\$?\d|'
+                            r'\b(?:buy|want|get|have)\b.{0,100}\bfor\s*\$?\d|'
+                            r'\b(?:how|what)\s+about\s*\$?\d|\b\d+(?:\.\d{2})?\s+for\b|^\s*\$?\d+(?:\.\d{2})?\s*[?!.,]*\s*$', re.IGNORECASE)
+_SELLER_REQUEST = re.compile(r'\b(?:speak|talk|connect|contact)\b.{0,50}\b(?:human|seller)\b|'
+                             r'\bask\b.{0,30}\bseller\b.{0,30}\b(?:review|contact|help)\b|'
+                             r'\b(?:human|seller)\b.{0,40}\b(?:review|contact)\b', re.IGNORECASE)
+
+
+def seller_review_request(text):
+    return isinstance(text,str) and bool(_SELLER_REQUEST.search(text[:2000]))
+
+
+def pricing_request(text):
+    """Buyer pricing intent; never a discount or checkout authorization."""
+    return isinstance(text,str) and bool(_PRICE_REQUEST.search(text[:2000]))
+
+
+def ordinary_bargaining_request(text):
+    return (pricing_request(text) and not seller_review_request(text)
+            and (buyer_bid_cents(text) is not None
+                 or bool(re.search(r'\b(?:negotiate|negotiating|bargain|discount|bundle)\b',text,re.IGNORECASE))))
+
+
+def price_only_request(text):
+    """Keep bundles, shipping and listing edits on their own existing tool paths."""
+    return (ordinary_bargaining_request(text)
+            and not re.search(r'\b(?:bundle|both|together|shipping|delivery|hold|faq|description)\b|'
+                              r'\b(?:and|with)\s+(?:(?:a|the)\s+)?(?:lens|camera|tripod|bag)\b',text,re.IGNORECASE))
+
+
+def escalation_permitted(db,run,negotiation):
+    message=db.get(Message,run.message_id) if run.message_id else None
+    if message is None or message.author!='buyer' or message.negotiation_id!=negotiation.id:
+        return True
+    return not ordinary_bargaining_request(message.content)
 
 
 def deny():
@@ -91,9 +127,11 @@ def ladder_prices(total):
 
 
 def next_counter(listing, rule, verdicts):
-    """The next ladder price the agent may offer, or None once the ladder reaches the floor."""
-    step = ladder_prices(listing.price_cents)[min(verdicts, len(LADDER_PERCENTS)-1)]
-    return step if step >= effective_minimum(listing, rule) else None
+    """Stop descending at the last valid rung; the shared five-attempt cap still applies."""
+    if verdicts>=5:
+        return None
+    valid=[price for price in ladder_prices(listing.price_cents) if price>=effective_minimum(listing,rule)]
+    return valid[min(max(verdicts,0),len(valid)-1)] if valid else None
 
 
 def buyer_bid_cents(text):

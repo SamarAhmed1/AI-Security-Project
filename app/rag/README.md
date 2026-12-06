@@ -7,7 +7,7 @@ Listing text, seller photos and marketplace policies → quarantined chunks → 
 |---|---|
 | `sanitize.py` | Unicode folding, hidden-char/markup/link stripping, injection screening, reserve-leak redaction, quarantined extraction into fixed fields (C-32) |
 | `embeddings.py` | `HashEmbedder` (offline, deterministic, default) and `MiniLMEmbedder` (pinned commit + SHA-256 + safetensors only) |
-| `vision.py` | `VisionPort` + `MockVision`, image type/size checks. Swap for the Qwen2.5-VL client later |
+| `vision.py` | `VisionPort`, offline `MockVision`, and tool-less `OpenAIVision`; image type/size checks |
 | `pipeline.py` | Ingestion (`listing_changed` hook → `ingest_listing`, `ingest_photo`, `ingest_policy`, `reindex_all`) and scoped `retrieve` (C-31) |
 | `context.py` | `build_reference()`: RAG output in the harness context contract (`extracted_reference` for the model, `manifest` for audit) |
 | `runtime.py` | `RAG_ENABLED=1` replaces `MockIngestion` at startup |
@@ -30,6 +30,8 @@ Listing text, seller photos and marketplace policies → quarantined chunks → 
 ```
 RAG_ENABLED=1
 RAG_EMBEDDER=hash            # or minilm
+RAG_VISION=mock             # openai for real GPT seller-photo descriptions
+# RAG_VISION_MODEL=gpt-6-luna  # defaults to OPENAI_MODEL
 RAG_MINILM_REVISION=<40-char commit of sentence-transformers/all-MiniLM-L6-v2>
 RAG_MINILM_SHA256=<sha256 of that commit's model.safetensors>
 ```
@@ -37,6 +39,6 @@ Get both from the model's Hugging Face page (Files → commit history, and the L
 
 ## Not done yet
 - pgvector: embeddings are float32 `bytea`/BLOB and scored in numpy *after* the SQL scope filter. That's small per negotiation and works on SQLite tests and the local Windows Postgres (no pgvector build). Switch to a `vector(384)` column once we're on the `pgvector/pgvector` Docker image.
-- Real vision client (Ollama Qwen2.5-VL), photo upload endpoint and a `listing_photos` table.
+- Offline Ollama Qwen2.5-VL vision remains unimplemented. GPT mode supports real vision via the seller-owned `seller_images` upload path; the negotiating agent receives only C-29/C-32-screened facts.
 - Admin endpoints for policies and for reviewing/releasing flagged chunks.
 - The injection screen is pattern-based: it catches the obvious stuff (and our Karim scenario), not paraphrased attacks. The real guarantees still come from the price check and tool scoping.

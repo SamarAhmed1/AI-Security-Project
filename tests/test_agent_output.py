@@ -88,6 +88,18 @@ def test_unapproved_shipping_claims_get_fallback(payload):
     assert check(payload, free_shipping=True)[1] == 'accepted'
 
 
+@pytest.mark.parametrize('text', ["I can't include free shipping for this bundle.",
+                                  'Free shipping is not available for these items.'])
+def test_truthful_shipping_denials_are_not_treated_as_promises(text):
+    assert check(text)[1]=='accepted'
+
+
+@pytest.mark.parametrize('text', ["I can't include free shipping, but shipping is included.",
+                                  "I can't offer free shipping unless you confirm now."])
+def test_denial_does_not_hide_a_second_or_conditional_shipping_promise(text):
+    assert check(text)==(SAFE_FALLBACK,'unapproved_shipping')
+
+
 @pytest.mark.parametrize('payload', [
     'Payment completed', 'Payment was successful', 'paid successfully',
     "You've been charged", 'Your order is confirmed', 'payment went through',

@@ -7,7 +7,7 @@ import os
 from ..integrations import ports
 from .embeddings import from_env
 from .extraction import from_env as extractor_from_env
-from .vision import MockVision
+from .vision import from_env as vision_from_env
 
 pipeline = None
 
@@ -17,7 +17,7 @@ def configure(session_factory, embedder=None, vision=None, extractor=None):
     from .pipeline import RagPipeline
     if pipeline is not None:
         pipeline.uninstall()
-    pipeline = RagPipeline(session_factory, embedder or from_env(), vision or MockVision(),
+    pipeline = RagPipeline(session_factory, embedder or from_env(), vision if vision is not None else vision_from_env(),
                            extractor if extractor is not None else extractor_from_env())
     pipeline.install()
     ports.ingestion = pipeline

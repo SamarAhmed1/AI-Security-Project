@@ -205,6 +205,8 @@ class Dispatcher:
 
         if tool in ("make_offer", "create_bundle", "set_shipping_terms"):
             out = {"status": "approved", "offer_id": rid(), "price_cents": price()}
+            if body.get('shipping') in ('standard','free'):
+                out['shipping']=body['shipping']
         elif tool == "create_price_hold":
             out = {"status": "approved", "hold_id": rid(), "offer_id": rid("offer_id")}
         elif tool == "accept_deal":

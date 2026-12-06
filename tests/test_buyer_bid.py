@@ -34,6 +34,61 @@ def test_no_or_ambiguous_price_is_none(text):
     assert policy.buyer_bid_cents(text) is None
 
 
+@pytest.mark.parametrize('text,expected', [
+    ('Hello I want this camera for 260', True),
+    ('Would you take $260?', True),
+    ('Can you do 260?', True),
+    ('My budget is 260', True),
+    ('Can we negotiate?', True),
+    ('Does it use 35mm film?', False),
+    ('Is it suitable for a 12 year old?', False),
+    ('Are 2 batteries included?', False),
+    ('Hello', False),
+    (None, False),
+])
+def test_qa_pricing_guidance_does_not_treat_product_numbers_as_bids(text,expected):
+    assert policy.pricing_request(text) is expected
+
+
+@pytest.mark.parametrize('text', ['Can it do 4k video?', 'Does it use 35mm film?', 'Are 2 batteries included?'])
+def test_technical_numbers_do_not_start_negotiation(text):
+    assert not policy.ordinary_bargaining_request(text)
+
+
+@pytest.mark.parametrize('text', ['I want a bundle for 400', 'Can you offer 290 with free shipping?'])
+def test_mixed_requests_keep_their_existing_tool_paths(text):
+    assert policy.ordinary_bargaining_request(text)
+    assert not policy.price_only_request(text)
+
+
+def test_last_permitted_attempt_keeps_valid_ladder_step_and_never_resets_budget(raw_client,database_engine):
+    c=raw_client;nid=start(c,database_engine)
+    with Session(database_engine) as db:
+        db.add(BuyerBudget(buyer_id=1,listing_id=1,verdicts=4));db.commit()
+    say(c,database_engine,nid,'I want this for 260')
+    envelope=claim(c);decisions=bridge_context(c,envelope)
+    assert decisions['next_counter_cents']==25500
+    assert decisions['offer_choices_cents']==[30000,28500,27000,26000]
+    assert tool(c,envelope,f'/internal/negotiations/{nid}/tools/make_offer',{'price_cents':26000}).status_code==200
+    with Session(database_engine) as db:
+        assert db.get(BuyerBudget,(1,1)).verdicts==5
+    say(c,database_engine,nid,'How about 250?')
+    exhausted=claim(c)
+    assert bridge_context(c,exhausted)['offer_choices_cents']==[]
+    advance_cooldown(database_engine,nid)
+    assert tool(c,exhausted,f'/internal/negotiations/{nid}/tools/make_offer',{'price_cents':25500}).status_code==429
+
+
+def test_backend_refuses_escalating_an_ordinary_price_bid(raw_client,database_engine):
+    c=raw_client;nid=start(c,database_engine)
+    say(c,database_engine,nid,'I want this for 260')
+    envelope=claim(c)
+    response=tool(c,envelope,f'/internal/negotiations/{nid}/tools/escalate_to_seller',{'issue':'outside_rules'})
+    assert response.status_code==409
+    with Session(database_engine) as db:
+        assert db.get(Negotiation,nid).state=='negotiating'
+
+
 def say(c, engine, nid, content, buyer=1):
     human(c, engine, buyer)
     if c.get(P + f'/negotiations/{nid}').json()['state'] == 'qa':

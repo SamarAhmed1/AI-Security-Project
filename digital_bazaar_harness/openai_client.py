@@ -70,13 +70,18 @@ class ResponsesAPI:
         if not 256 <= self.max_output_tokens <= 8192:
             raise OpenAIError('OPENAI_MAX_OUTPUT_TOKENS must be between 256 and 8192')
 
-    def create(self, messages, timeout, *, tools=None, schema=None, name='result'):
+    def create(self, messages, timeout, *, tools=None, schema=None, name='result', max_output_tokens=None):
+        limit = self.max_output_tokens
+        if max_output_tokens is not None:
+            if type(max_output_tokens) is not int or not 256 <= max_output_tokens <= 8192:
+                raise OpenAIError('Per-call output limit must be between 256 and 8192')
+            limit = min(limit, max_output_tokens)
         inputs = copy.deepcopy(messages)
         for message in inputs:
             if message.get('role') == 'system':
                 message['role'] = 'developer'
         body = {'model': self.model, 'input': inputs, 'store': False,
-                'max_output_tokens': self.max_output_tokens,
+                'max_output_tokens': limit,
                 'reasoning': {'effort': os.getenv('OPENAI_REASONING_EFFORT', 'low')}}
         if tools:
             body.update(tools=tools, parallel_tool_calls=False)
