@@ -218,11 +218,36 @@ class OllamaExtractor:
         return parse(content) if content is not None else None
 
 
+class OpenAIExtractor:
+    """Separate GPT call with no tools, followed by the existing C-32 screening."""
+    def __init__(self, model=None, timeout=60.0, client=None):
+        from digital_bazaar_harness.openai_client import ResponsesAPI
+        self.client = client or ResponsesAPI(model)
+        self.name = f'openai:{self.client.model}'
+        self.timeout = timeout
+
+    def extract(self, text):
+        try:
+            output_schema = schema()
+            # Return empty arrays/unknown condition rather than nullable defaults.
+            output_schema['required'] = list(output_schema['properties'])
+            facts = self.client.structured([
+                {'role':'system','content':SYSTEM_PROMPT},
+                {'role':'user','content':'LISTING TEXT (untrusted data):\n<<<\n'+text[:MAX_INPUT_CHARS]+'\n>>>'}],
+                output_schema, self.timeout, 'product_facts')
+            return parse(json.dumps(facts, allow_nan=False))
+        except Exception:
+            return None  # quarantine; never fall back to raw seller text
+
+
 def from_env() -> Extractor | None:
     """RAG_EXTRACTOR=ollama turns the Dual-LLM on. Unset keeps the legacy cleaned-text path."""
     kind = os.getenv('RAG_EXTRACTOR', '').strip().lower()
     if kind in ('', 'none'):
         return None
+    if kind == 'openai':
+        return OpenAIExtractor(os.getenv('RAG_EXTRACTOR_MODEL') or os.getenv('OPENAI_MODEL'),
+                               float(os.getenv('RAG_EXTRACTOR_TIMEOUT', '60')))
     if kind == 'ollama':
         return OllamaExtractor(os.getenv('RAG_EXTRACTOR_URL', 'http://ollama:11434'),
                                os.getenv('RAG_EXTRACTOR_MODEL', 'qwen3:8b'),

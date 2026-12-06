@@ -10,6 +10,23 @@
       "description": "Maintained AI-BOM: models, datasets and MCP servers that Syft cannot detect from code. Published next to the generated SBOMs (source + images) as one CI artifact. Update this file in the same PR that changes any of these components."
     }
   },
+  "services": [
+    {
+      "bom-ref": "service-openai-responses",
+      "provider": { "name": "OpenAI" },
+      "name": "OpenAI Responses API",
+      "version": "v1",
+      "endpoints": ["https://api.openai.com/v1/responses"],
+      "authenticated": true,
+      "x-trust-boundary": true,
+      "description": "Optional hosted GPT agent and separate tool-less C-32 extraction. Provider-managed weights; no downloadable artifact digest. Backend retains pricing and authorization enforcement.",
+      "properties": [
+        { "name": "model:default", "value": "gpt-6-luna" },
+        { "name": "model:versioning", "value": "Provider-managed model alias; evaluate changes before rollout" },
+        { "name": "request:store", "value": "false" }
+      ]
+    }
+  ],
   "components": [
     {
       "type": "machine-learning-model",

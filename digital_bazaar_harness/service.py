@@ -3,7 +3,8 @@ import os, json, hmac, asyncio, logging
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
-from harness import Harness, Scope, Ollama
+from harness import Harness, Scope
+from openai_model import model_from_env
 
 class BackendHTTP:
     def __init__(self,url,key): self.url=url.rstrip('/'); self.key=key
@@ -100,7 +101,7 @@ class Poller:
 def main():
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
     key=os.environ['HARNESS_SERVICE_KEY']
-    agent=Harness(BackendHTTP(os.environ['BACKEND_URL'],key),MCPDispatcher(os.environ['MCP_URL'],os.environ['MCP_SERVICE_KEY']),Ollama(os.environ['OLLAMA_MODEL'],os.environ.get('OLLAMA_HOST','http://ollama:11434')))
+    agent=Harness(BackendHTTP(os.environ['BACKEND_URL'],key),MCPDispatcher(os.environ['MCP_URL'],os.environ['MCP_SERVICE_KEY']),model_from_env())
     if os.environ.get('HARNESS_MODE', 'poll') == 'poll':
         import threading
         threading.Thread(target=Poller(agent, os.environ['BACKEND_URL'], key).forever, daemon=True).start()

@@ -17,6 +17,7 @@ RUN if [ "$INSTALL_RAG_MODEL" = "true" ]; then \
 COPY alembic.ini ./
 COPY migrations migrations
 COPY app app
+COPY digital_bazaar_harness/openai_client.py digital_bazaar_harness/openai_client.py
 USER app
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

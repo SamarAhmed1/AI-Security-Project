@@ -22,6 +22,48 @@ through MCP without another model call. The backend still rechecks the signed
 run, confirmation expiry, stored terms, finance approval and stock before
 simulated payment and shipment. No confirmation token is sent to the model.
 
+## Hosted GPT with Docker (optional)
+
+The GPT profile uses the Responses API for the agent and a separate tool-less
+product-fact extractor. Backend price, scope, confirmation and authorization
+checks still decide which actions are allowed. Seller photo recognition remains
+the existing mock vision adapter. Seller text and buyer messages are sent to
+OpenAI; service keys, reserve prices and payment-confirmation tokens stay local.
+Requests set `store=false`; this does not promise zero provider retention.
+
+Fund your organization at <https://platform.openai.com/settings/organization/billing/overview>
+and create a project API key at <https://platform.openai.com/api-keys>.
+From the repository root in PowerShell:
+
+```powershell
+.\scripts\openai.ps1 configure   # hidden key prompt; saves only in ignored .local/compose/openai.env
+.\scripts\openai.ps1 start       # small paid API check BEFORE replacing the running stack
+```
+
+Open <http://127.0.0.1:8080/>. Existing database and demo accounts are reused.
+The key is passed only to backend and harness, never frontend or MCP. Keep the
+private env file out of shared ZIPs. The profile gives those two services internet
+access; the default Ollama profile remains available. No model weights are downloaded.
+Default model: `gpt-6-luna` (cost-focused), configurable in `.local/compose/openai.env` with
+`OPENAI_MODEL`, `OPENAI_REASONING_EFFORT` and `OPENAI_MAX_OUTPUT_TOKENS`.
+Each reply can use several paid calls; output caps are per call, not a spending limit.
+Missing keys, API errors, refusals and malformed output fail closed without
+silently switching providers. An invalid strategy keeps the current offer.
+
+After switching providers, rebuild facts once (paid extraction calls) so existing
+listings are available under the new extractor identity:
+
+```powershell
+docker compose --env-file .local/compose/openai.env -f docker-compose.yml -f compose.openai.yml exec backend python -m app.rag.reindex
+```
+
+Existing seller photos extracted with Qwen need re-uploading to obtain GPT-screened
+facts; they remain excluded from agent context until then.
+
+To prepare without a key or network call, run `.\scripts\openai.ps1 prepare`.
+`check` performs a small paid connection check; `configure` makes no API call.
+Until the key and credits are ready, the existing Qwen stack remains running.
+
 ## Option A: Docker (lab)
 
 Needs Docker Desktop/Engine with Compose, ~16 GB RAM for `qwen3:8b` (GPU recommended).
@@ -146,11 +188,17 @@ Then the frontend as usual (`.\scripts\frontend.ps1`, http://127.0.0.1:5173).
 
 The backend publishes `offer_choices_cents` and `open_offer_cents` for each served run.
 The agent chooses whether to counter, accept an eligible buyer bid, hold the existing
-price, ask a useful question, or escalate. For pricing requests, Qwen first selects a
+price, ask a useful question, or escalate. For pricing requests, the model first selects a
 tactic through a tool-less structured JSON call. The controller validates that choice
 and submits any price change through MCP; hold responses and approved offer acknowledgements
 use backend-validated templates. Invalid strategy output keeps the current offer. An eligible bid is optional; it is no longer
 an instruction to accept. Holding an offer creates no new offer or verdict.
+
+The strategy welcomes bargaining from buyers who are browsing or comparing options.
+A concrete offer or stated budget can justify an allowed concession without a promise
+to buy immediately. It can still hold after repeated demands, answer questions without
+discounting, and refuse instructions to bypass the rules. These are model instructions;
+backend price eligibility and authorization remain enforced independently.
 
 New single-listing offers must match the published choices. Those choices preserve the
 run's frozen ladder step, reserve/discount limits, exact-bid exception, cooldown,
