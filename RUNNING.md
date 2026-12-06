@@ -16,6 +16,12 @@ polls `/internal/agent-runs/claim`, runs the agent, calls tools through the MCP
 server, and publishes its reply through `/internal/agent/validate-reply`. The
 browser picks the reply up within ~3 s.
 
+Buyer-confirmation and finance-approval events also queue runs. These carry the
+backend-selected confirmed offer ID, and the poller dispatches `accept_deal`
+through MCP without another model call. The backend still rechecks the signed
+run, confirmation expiry, stored terms, finance approval and stock before
+simulated payment and shipment. No confirmation token is sent to the model.
+
 ## Option A: Docker (lab)
 
 Needs Docker Desktop/Engine with Compose, ~16 GB RAM for `qwen3:8b` (GPU recommended).
@@ -48,6 +54,45 @@ Swagger (local only): http://127.0.0.1:8000/docs.
 - Kill switch: admin → pause agent (or `retrieval` to stop RAG only).
 
 ## Option B: no Docker (laptop or lab without Docker)
+
+### One-command local Windows startup
+
+After installing the Python requirements, running `npm.cmd ci` in `frontend`,
+and configuring the project PostgreSQL cluster, run:
+
+```powershell
+ollama pull qwen3:1.7b                         # once; about 1.4 GB
+.\scripts\stack.ps1 start
+.\scripts\stack.ps1 status
+.\scripts\stack.ps1 stop
+```
+
+Open http://127.0.0.1:5173. The launcher starts hidden background processes for
+the backend, MCP server, harness, and frontend. It reads the service keys locally,
+keeps the harness-to-MCP key in ignored `.local/stack`, and writes service logs
+there. It warms the model before starting the agent. Use
+`-Model qwen2.5:7b` to select another installed tool-capable model; stop the stack
+before changing models. PostgreSQL and an already-running Ollama are left running
+when stopping the stack. Demo passwords are in `.local/demo-accounts.json`;
+seller, admin, and finance accounts require authenticator enrollment/verification.
+
+For initial demo reference data, run
+`.\.venv\Scripts\python.exe -m app.rag.demo_seed` once after startup.
+To check the real model and tool path, run
+`.\.venv\Scripts\python.exe scripts/smoke_stack.py`.
+This creates a negotiation as `buyer2` and consumes that buyer's camera offer
+budget; it is a live smoke check, not a repeatable unit test.
+Use `--listing-id ID --complete-purchase` with a disposable synthetic listing to
+also verify confirmation and checkout; this consumes one unit of that item's stock.
+
+To run all Python tests including PostgreSQL row-locking and real MCP transport:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r mcp_server/requirements.txt -r digital_bazaar_harness/requirements.in
+.\.venv\Scripts\python.exe -m pytest tests digital_bazaar_harness/tests mcp_server/tests --postgres -q -rs
+```
+
+### Manual terminals
 
 Four terminals from the repo root, venv active, project Postgres running
 (`.\scripts\postgres.ps1 start`). Install the agent deps once:

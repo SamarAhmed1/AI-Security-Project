@@ -5,7 +5,7 @@ parsing), never from the model, and only when it meets the policy's next counter
 import pytest
 from sqlalchemy.orm import Session
 
-from app.models import BuyerBudget
+from app.models import AgentRun, BuyerBudget, Message, Negotiation
 from app.services import policy_engine as policy
 from test_agent_business_security import P, advance_cooldown, claim, human, quote, start, tool
 
@@ -104,3 +104,74 @@ def test_bid_at_or_above_open_offer_is_not_reoffered(raw_client, database_engine
     envelope = claim(c)
     assert bridge_context(c, envelope)['accept_buyer_price_cents'] is None
     assert tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': 29000}).status_code == 409
+
+
+def test_second_offer_in_same_run_keeps_the_served_step(raw_client, database_engine):
+    """A refused offer uses up a verdict; a retry in the same run must not get a lower step."""
+    c = raw_client; nid = start(c, database_engine)
+    quote(c, database_engine, nid, 30000)            # $300 open; next counter is $285
+    advance_cooldown(database_engine, nid)
+    say(c, database_engine, nid, 'how about 275?')   # below $285: not acceptable this run
+    envelope = claim(c)
+    first = bridge_context(c, envelope)
+    assert first['next_counter_cents'] == 28500 and first['accept_buyer_price_cents'] is None
+    path = f'/internal/negotiations/{nid}/tools/make_offer'
+    assert tool(c, envelope, path, {'price_cents': 28000}).status_code == 409   # refused, verdict used
+    advance_cooldown(database_engine, nid)
+    again = bridge_context(c, envelope)               # the harness re-fetches context every loop step
+    assert again['next_counter_cents'] == 28500
+    assert again['accept_buyer_price_cents'] is None
+    assert tool(c, envelope, path, {'price_cents': 27500}).status_code == 409
+
+
+@pytest.mark.parametrize('price,status', [(29000, 409), (28500, 200)])
+def test_missing_context_disables_only_buyer_price_exception(raw_client, database_engine, price, status):
+    c = raw_client; nid = start(c, database_engine)
+    quote(c, database_engine, nid, 30000)
+    advance_cooldown(database_engine, nid)
+    say(c, database_engine, nid, 'how about 290?')
+    envelope = claim(c)
+    response = tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': price})
+    assert response.status_code == status, response.text
+    with Session(database_engine) as db:
+        assert db.get(AgentRun, envelope['run_id']).served_verdicts is None
+
+
+def test_new_buyer_message_gets_fresh_snapshot(raw_client, database_engine):
+    c = raw_client; nid = start(c, database_engine)
+    quote(c, database_engine, nid, 30000)
+    advance_cooldown(database_engine, nid)
+    say(c, database_engine, nid, 'how about 275?')
+    old = claim(c)
+    assert bridge_context(c, old)['accept_buyer_price_cents'] is None
+    path = f'/internal/negotiations/{nid}/tools/make_offer'
+    assert tool(c, old, path, {'price_cents': 28000}).status_code == 409
+    advance_cooldown(database_engine, nid)
+    say(c, database_engine, nid, 'I can offer 275')
+    fresh = claim(c)
+    assert fresh['run_id'] != old['run_id']
+    decisions = bridge_context(c, fresh)
+    assert decisions['next_counter_cents'] == 27000
+    assert decisions['accept_buyer_price_cents'] == 27500
+    response = tool(c, fresh, path, {'price_cents': 27500})
+    assert response.status_code == 200, response.text
+    with Session(database_engine) as db:
+        assert db.get(AgentRun, old['run_id']).served_verdicts == 1
+        assert db.get(AgentRun, fresh['run_id']).served_verdicts == 2
+
+
+def test_context_and_tool_reject_message_from_another_negotiation(raw_client, database_engine):
+    c = raw_client; nid = start(c, database_engine)
+    quote(c, database_engine, nid, 30000)
+    advance_cooldown(database_engine, nid)
+    say(c, database_engine, nid, 'how about 290?')
+    envelope = claim(c)
+    # Simulate a bad stored run/message association without weakening credential scope.
+    with Session(database_engine) as db:
+        other = Negotiation(buyer_id=1, seller_id=3, listing_id=1)
+        db.add(other); db.flush()
+        db.get(Message, envelope['context']['message_id']).negotiation_id = other.id
+        db.commit()
+    assert bridge_context(c, envelope)['accept_buyer_price_cents'] is None
+    response = tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': 29000})
+    assert response.status_code == 409, response.text

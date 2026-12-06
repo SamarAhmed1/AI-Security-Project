@@ -55,12 +55,18 @@ def claim(db):
         ladder=[(item.price_cents*percent+99)//100 for percent in (100,95,90,85,80)]
         verdicts=policy.budget(db,negotiation).verdicts
         next_counter=ladder[min(verdicts,4)] if rule and ladder[min(verdicts,4)]>=policy.effective_minimum(item,rule) else None
+        # Closing events have no buyer text. Expose only the scoped confirmed
+        # offer ID; the backend retains and validates the confirmation token.
+        confirmed_offer_id = db.scalar(select(Offer.id).where(
+            Offer.negotiation_id == negotiation.id, Offer.status == 'confirmed'
+        ).order_by(Offer.id.desc()).limit(1)) if negotiation.state == 'closing' else None
         envelope={'run_id':run.id,'credential':token,'expires_at':run.expires_at,
                   'context':{'negotiation_id':negotiation.id,'buyer_id':negotiation.buyer_id,
                              'seller_id':negotiation.seller_id,'listing_id':item.id,'state':negotiation.state,
                              'public_listings':public,'messages':messages,'next_counter_cents':next_counter,
                              'retrieval_allowed':not db.get(Settings,1).retrieval_paused,
                              'trigger':run.trigger,'message_id':run.message_id,
+                             'confirmed_offer_id':confirmed_offer_id,
                              'buyer_message':(db.get(Message,run.message_id).content[:2000] if run.message_id else None),
                              'allowed_tools':run.allowed_tools,'credential_is_not_model_context':True}}
         record(db,'agent_run_claimed',run_id=run.id,negotiation_id=negotiation.id,message_id=run.message_id,

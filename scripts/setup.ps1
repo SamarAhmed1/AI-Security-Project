@@ -6,7 +6,7 @@ if (-not (Test-Path '.venv\Scripts\python.exe')) {
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the virtual environment. Install Python 3.11 or newer.' }
 }
 
-& .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+& .\.venv\Scripts\python.exe -m pip install -r requirements.txt -r mcp_server/requirements.txt -r digital_bazaar_harness/requirements.in
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
 & .\.venv\Scripts\python.exe -m pip check
 if ($LASTEXITCODE -ne 0) { throw 'Dependency validation failed.' }

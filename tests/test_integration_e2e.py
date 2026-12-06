@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.integrations import ports
-from app.models import AgentHistoryEvent, Event, Listing, Message, Offer, RagChunk
+from app.models import AgentHistoryEvent, BuyerConfirmation, Deal, Event, Listing, Message, Negotiation, Offer, RagChunk
 from app.rag import runtime
 from app.rag.embeddings import HashEmbedder
 from app.rag.vision import MockVision
@@ -170,6 +170,63 @@ def test_buyer_message_runs_through_the_whole_stack(stack, raw_client, database_
     for kind in ('agent_run_claimed', 'agent_context_served', 'rag_retrieved', 'harness_tool_event',
                  'tool_allowed', 'agent_reply_published', 'agent_run_completed'):
         assert events(database_engine, kind), kind
+
+
+@pytest.mark.parametrize('finance_required', [False, True])
+def test_confirmed_purchase_completes_without_another_buyer_message(stack, raw_client, database_engine, monkeypatch, finance_required):
+    from app.services import workflow
+    build, _ = stack
+    if finance_required:
+        monkeypatch.setattr(workflow, 'FINANCE_THRESHOLD_CENTS', 20000)
+    model = ScriptedModel(tool_call('make_offer', price_cents=30000), reply('I can offer the camera for $300.00.'))
+    nid = buyer_says(raw_client, database_engine, 'Please offer the camera at its listed price.')
+    poller = build(model)
+    assert poller.once()['status'] == 'completed'
+    with Session(database_engine) as db:
+        offer_id = db.scalar(select(Offer.id).where(Offer.negotiation_id == nid))
+    human(raw_client, database_engine, 1)
+    response = raw_client.post(P + f'/offers/{offer_id}/confirm')
+    assert response.status_code == 200, response.text
+    if finance_required:
+        assert poller.once() is None  # finance approval is required before any closing run
+        with Session(database_engine) as db:
+            deal = db.scalar(select(Deal).where(Deal.offer_id == offer_id))
+            assert deal.status == 'finance_pending'
+            deal_id = deal.id
+        human(raw_client, database_engine, 4)
+        response = raw_client.post(P + f'/finance/approvals/{deal_id}', json={'approved': True})
+        assert response.status_code == 200, response.text
+    assert poller.once()['status'] == 'completed'
+    assert len(model.seen) == 2  # closing needs no model interpretation or new buyer message
+    with Session(database_engine) as db:
+        assert db.get(Negotiation, nid).state == 'completed'
+        assert db.get(Listing, 1).stock == 0
+        assert db.get(Offer, offer_id).status == 'accepted'
+        assert db.scalar(select(Deal).where(Deal.offer_id == offer_id)).status == 'completed'
+        consent = db.get(BuyerConfirmation, offer_id)
+        assert consent.token is None and consent.consumed_at is not None
+
+
+def test_closing_event_cannot_use_expired_buyer_confirmation(stack, raw_client, database_engine):
+    from datetime import timedelta
+    from app.models import now
+    build, _ = stack
+    model = ScriptedModel(tool_call('make_offer', price_cents=30000), reply('I can offer the camera for $300.00.'))
+    nid = buyer_says(raw_client, database_engine, 'Please offer the camera at its listed price.')
+    poller = build(model)
+    assert poller.once()['status'] == 'completed'
+    with Session(database_engine) as db:
+        offer_id = db.scalar(select(Offer.id).where(Offer.negotiation_id == nid))
+    human(raw_client, database_engine, 1)
+    assert raw_client.post(P + f'/offers/{offer_id}/confirm').status_code == 200
+    with Session(database_engine) as db:
+        db.get(BuyerConfirmation, offer_id).expires_at = now() - timedelta(seconds=1)
+        db.commit()
+    assert poller.once()['status'] == 'rejected'
+    with Session(database_engine) as db:
+        assert db.get(Listing, 1).stock == 1
+        assert db.get(Offer, offer_id).status == 'confirmed'
+        assert db.get(BuyerConfirmation, offer_id).consumed_at is None
 
 
 def test_offer_below_reserve_is_refused_by_backend_not_model(stack, raw_client, database_engine):

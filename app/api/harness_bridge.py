@@ -176,13 +176,15 @@ def context(body: ContextIn, request: Request, response: Response, db=Depends(db
     # Policy *decisions* only (C-04): the next counter the backend would approve, never the reserve.
     item = db.get(Listing, negotiation.listing_id)
     rule = db.get(SellerRule, item.id) if item else None
-    verdicts = policy.budget(db, negotiation).verdicts
+    # Snapshot once under the market lock. Rejected attempts still consume the live
+    # budget, but cannot lower this run's buyer-price eligibility threshold.
+    if run.served_verdicts is None:
+        run.served_verdicts = policy.budget(db, negotiation).verdicts
+    verdicts = run.served_verdicts
     next_counter = policy.next_counter(item, rule, verdicts) if item and rule else None
     # The buyer's own price, parsed from the stored message that queued this run, when it
     # already meets the next counter: the agent offers it instead of countering lower.
-    trigger = db.get(Message, run.message_id) if run.message_id else None
-    accept = (policy.acceptable_bid(item, rule, verdicts, trigger.content, policy.open_offer_price(db, negotiation))
-              if item and rule and trigger is not None and trigger.author == 'buyer' else None)
+    accept = policy.run_accepted_bid(db, {'kind': 'agent', 'run_id': run.id}, negotiation)
     decisions = {'next_counter_cents': next_counter, 'accept_buyer_price_cents': accept,
                  'free_shipping_allowed': bool(rule and rule.free_shipping)}
     retrieval = build_reference(db, listing_id=negotiation.listing_id, seller_id=negotiation.seller_id,

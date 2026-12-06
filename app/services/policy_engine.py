@@ -131,19 +131,20 @@ def open_offer_price(db, negotiation):
 def run_accepted_bid(db, actor, negotiation):
     """The buyer price an agent run may offer, re-derived from backend records (never the model).
 
-    Uses the stored buyer message that queued the run and the verdict count the agent
-    saw: execute() has already counted this offer attempt, so the served value is one less."""
+    Uses the stored buyer message that queued the run and the verdict count frozen when
+    the run's first context was served (AgentRun.served_verdicts). The context endpoint
+    and the tool checks share buyer-price eligibility; other tool checks still apply.
+    Current seller rules and open offers are rechecked on every call."""
     run = db.get(AgentRun, actor.get('run_id')) if actor.get('kind') == 'agent' else None
     message = db.get(Message, run.message_id) if run is not None and run.message_id else None
     if (message is None or message.author != 'buyer' or message.negotiation_id != run.negotiation_id
-            or run.negotiation_id != negotiation.id):
+            or run.negotiation_id != negotiation.id or run.served_verdicts is None):
         return None
     listing = db.get(Listing, negotiation.listing_id)
     rule = db.get(SellerRule, negotiation.listing_id)
     if listing is None or rule is None:
         return None
-    served = max(budget(db, negotiation).verdicts - 1, 0)
-    return acceptable_bid(listing, rule, served, message.content, open_offer_price(db, negotiation))
+    return acceptable_bid(listing, rule, run.served_verdicts, message.content, open_offer_price(db, negotiation))
 
 
 def check_price(listings,rules,price,*,ladder=False,buyer_bid=None):

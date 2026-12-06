@@ -170,6 +170,9 @@ class AgentRun(CreatedRecord, Base):
     calls: Mapped[int] = mapped_column(default=0)
     effects: Mapped[int] = mapped_column(default=0)
     last_call_hash: Mapped[str | None] = mapped_column(String(64))
+    # Offer-verdict count when this run's first context was served. The buyer-price
+    # decision is computed from it, so refused attempts in the run cannot lower the step.
+    served_verdicts: Mapped[int | None] = mapped_column(default=None)
 
 
 class BuyerBudget(Base):

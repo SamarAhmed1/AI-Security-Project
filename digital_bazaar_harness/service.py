@@ -50,7 +50,9 @@ class Poller:
 
     The backend never calls the harness inside a buyer request (that would hold
     the market lock for a whole agent turn). Begin-negotiation runs carry no
-    buyer text, so they are completed without a model call."""
+    buyer text, so they are completed without a model call. Buyer-confirmation
+    and finance-approval events close the backend-selected confirmed offer via
+    MCP without asking the model to reinterpret the buyer's consent."""
     def __init__(self, agent, backend_url, key, post=None):
         self.agent, self.url, self.key = agent, backend_url.rstrip('/'), key
         self.post = post or self._post
@@ -68,7 +70,16 @@ class Poller:
                       message_id=str(ctx.get('message_id') or 0), credential=env['credential'])
         result = {'status': 'no_buyer_message'}
         try:
-            if ctx.get('buyer_message'):
+            if ctx.get('trigger') in ('buyer_confirmation', 'finance_approval'):
+                state = self.agent.backend.authorize(scope)
+                offer_id = ctx.get('confirmed_offer_id')
+                if (not offer_id or state.get('enabled') is not True or state.get('step') != 'closing'
+                        or 'accept_deal' not in state.get('allowed_tools', [])):
+                    result = {'status': 'closing_not_permitted'}
+                else:
+                    result = self.agent.dispatcher.call(scope, 'accept_deal', {'offer_id': str(offer_id)},
+                                                        'close-' + scope.run_id, 30)
+            elif ctx.get('buyer_message'):
                 result = self.agent.run(scope, ctx['buyer_message'])
                 if result.get('status') != 'completed':
                     self.agent.backend.validate_reply(scope, FALLBACK)
@@ -106,5 +117,5 @@ def main():
                     result=agent.run(scope,data['buyer_message'])
             except Exception: status,result=400,{'status':'invalid_request'}
             body=json.dumps(result).encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
-    ThreadingHTTPServer(('0.0.0.0',8080),Handler).serve_forever()
+    ThreadingHTTPServer((os.environ.get('HARNESS_HOST','0.0.0.0'),int(os.environ.get('HARNESS_PORT','8080'))),Handler).serve_forever()
 if __name__=='__main__': main()
