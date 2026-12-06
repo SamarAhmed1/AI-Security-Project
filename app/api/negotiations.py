@@ -1,18 +1,14 @@
 """Negotiation history and lifecycle HTTP endpoints."""
-import base64
-import binascii
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from ..security import authorization as access
-from ..services.transactions import atomic, command_key, write_context
+from ..services.transactions import atomic, write_context
 from ..database import db_session
-from ..models import IdempotencyRecord, Negotiation
-from ..rag import images
+from ..models import Negotiation
 from ..schemas import (
-    BuyerImageIn, BuyerImageOut,
     EscalationIn, MessageIn, MessageOut, NegotiationIn, NegotiationOut,
     NegotiationQuery, OfferOut, PageParams, SellerNegotiationsQuery,
     OfferIn, ProposalIn, ProposalOut, ApprovalIn, MessageQuery,
@@ -62,49 +58,6 @@ def message(nid: int, body: MessageIn, user=Depends(access.buyer), db: Session =
     """Store the buyer's message and return a placeholder reply. No AI is connected."""
     access.negotiation(db, nid, user)
     return workflow.send_message(db, nid, body)
-
-
-def prepared_image(nid: int, body: BuyerImageIn, user=Depends(access.buyer), db: Session = D):
-    """Authorize, validate and reserve quota before describing the image without a lock.
-
-    The vision and extractor calls can take seconds; holding the lock for them would
-    stall every other negotiation. Inference attempts are reserved under a short lock before model calls;
-    storage rechecks conversation state and capacity under the lock."""
-    access.negotiation(db, nid, user)
-    # Let atomic replay or reject the cached command without repeating model work.
-    if db.get(IdempotencyRecord, command_key(db, user)) is not None:
-        return {}
-    try:
-        raw = base64.b64decode(body.data_base64, validate=True)
-    except (binascii.Error, ValueError):
-        raise HTTPException(422, 'Image data is not valid base64') from None
-    try:
-        from ..rag.vision import sniff
-        if sniff(raw) != body.mime:
-            raise ValueError('The file content does not match the declared image type')
-        workflow.reserve_buyer_image(db, nid, user.id)
-        return images.prepare(raw, body.mime)
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from None
-
-
-@router.post('/negotiations/{nid}/images', response_model=BuyerImageOut, tags=['Negotiations'],
-             dependencies=[Depends(write_context)])
-@atomic(BuyerImageOut)
-def upload_image(nid: int, prepared: dict = Depends(prepared_image), user=Depends(access.buyer), db: Session = D):
-    """Attach a JPEG, PNG or WebP (at most 5 MB, base64) to the buyer's conversation.
-
-    The agent never sees the image: a tool-less vision model describes it and C-32 screening
-    reduces that to facts. Anything that fails a step is stored as `quarantined` (E-02)."""
-    access.negotiation(db, nid, user)
-    return workflow.store_buyer_image(db, nid, user.id, prepared)
-
-
-@router.get('/negotiations/{nid}/images', response_model=list[BuyerImageOut], tags=['Negotiations'])
-def list_images(nid: int, params: Page, user=Depends(access.participant), db: Session = D):
-    """Upload receipts for this conversation (no image data, descriptions or facts)."""
-    access.negotiation(db, nid, user)
-    return workflow.list_buyer_images(db, nid, **params.model_dump())
 
 
 @router.get('/negotiations/{nid}/offers', response_model=list[OfferOut], tags=['Negotiations'])

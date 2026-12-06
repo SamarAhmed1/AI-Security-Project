@@ -139,7 +139,7 @@ class Harness:
             if effects>=2: allowed=set()
             ref=self.backend.context(scope,buyer_message)
             # Backend must supply already projected, scoped and quarantined data.
-            ref={k:ref[k] for k in ('listing_public','other_listings','extracted_reference','policy_decisions','buyer_image_descriptions','manifest') if k in ref}
+            ref={k:ref[k] for k in ('listing_public','other_listings','extracted_reference','policy_decisions','seller_image_descriptions','manifest') if k in ref}
             manifest=ref.pop('manifest',{})
             delimiter=uuid.uuid4().hex
             data=encoded({'reference':ref,'history':prior,'buyer':buyer_message,'observations':observations}).replace(delimiter,'[escaped]')

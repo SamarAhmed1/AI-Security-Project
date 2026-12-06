@@ -93,7 +93,7 @@ class MessageIn(InputModel):
 MAX_IMAGE_BASE64 = 4 * ((5 * 1024 * 1024 + 2) // 3)
 
 
-class BuyerImageIn(InputModel):
+class SellerImageIn(InputModel):
     mime: Literal['image/jpeg', 'image/png', 'image/webp']
     data_base64: str = Field(min_length=8, max_length=MAX_IMAGE_BASE64)
 
@@ -197,10 +197,11 @@ class MessageOut(CreatedOut):
     content: str
 
 
-class BuyerImageOut(CreatedOut):
+class SellerImageOut(CreatedOut):
     """Upload receipt. Never includes the image, its description or its facts."""
     id: int
-    negotiation_id: int
+    listing_id: int
+    listing_version: int
     mime: str
     size_bytes: int
     sha256: str

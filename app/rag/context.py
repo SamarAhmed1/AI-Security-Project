@@ -2,7 +2,7 @@
 
 The harness (digital_bazaar_harness/harness.py) keeps these keys from the
 context response: listing_public, other_listings, extracted_reference,
-policy_decisions, buyer_image_descriptions, manifest. This module fills
+policy_decisions, seller_image_descriptions, manifest. This module fills
 `extracted_reference` and the RAG part of `manifest`. Whoever builds the
 context endpoint merges this into the response:
 

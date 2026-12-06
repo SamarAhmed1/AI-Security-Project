@@ -14,6 +14,7 @@ from ..schemas import (
 )
 from ..services import marketplace
 from ..services.workflow import require
+from .listing_images import router as listing_image_router
 from .negotiations import router as negotiation_router
 from .offers import router as offer_router
 from .operations import router as operations_router
@@ -72,6 +73,7 @@ def get_rules(listing_id: int, user=Depends(access.seller), db: Session = D):
     return require(db, SellerRule, listing_id)
 
 
+router.include_router(listing_image_router)
 router.include_router(negotiation_router)
 router.include_router(offer_router)
 router.include_router(operations_router)

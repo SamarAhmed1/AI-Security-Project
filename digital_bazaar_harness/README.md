@@ -19,7 +19,7 @@ BackendHTTP proposes these internal POST endpoints (all under `/internal/agent/`
 | authorize | none | `{"enabled":true,"step":"negotiating","allowed_tools":["make_offer"]}` |
 | history | none | `{"events":[]}` |
 | history/append | events | `{}` |
-| context | buyer_message | listing_public, other_listings, extracted_reference, policy_decisions, buyer_image_descriptions, manifest |
+| context | buyer_message | listing_public, other_listings, extracted_reference, policy_decisions, seller_image_descriptions, manifest |
 | audit | event | `{}` |
 | escalate-only | none | `{}` |
 | validate-reply | text | `{"text":"validated buyer-facing response"}` |

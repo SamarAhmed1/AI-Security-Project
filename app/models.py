@@ -279,12 +279,31 @@ class AgentHistoryEvent(CreatedRecord, Base):
 
 
 class BuyerImage(CreatedRecord, Base):
-    """A buyer's uploaded image (E-02). The bytes never reach the agent: the tool-less
-    vision model describes it and C-32 screening reduces that to facts (`facts`)."""
+    """Legacy buyer uploads retained for migration compatibility; never served."""
     __tablename__ = 'buyer_images'
     id: Mapped[int] = mapped_column(primary_key=True)
     negotiation_id: Mapped[int] = mapped_column(ForeignKey('negotiations.id'), index=True)
     buyer_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    mime: Mapped[str] = mapped_column(String(20))
+    size_bytes: Mapped[int]
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    status: Mapped[str] = mapped_column(String(20))      # ok | quarantined
+    flags: Mapped[list] = mapped_column(JSON)
+    facts: Mapped[dict | None] = mapped_column(JSON)
+    facts_hash: Mapped[str | None] = mapped_column(String(64))
+    vision_model: Mapped[str | None] = mapped_column(String(120))
+    extractor: Mapped[str | None] = mapped_column(String(120))
+
+
+class SellerImage(CreatedRecord, Base):
+    """A seller's listing image (E-02). The bytes never reach the agent: the tool-less
+    vision model describes it and C-32 screening reduces that to facts (`facts`)."""
+    __tablename__ = 'seller_images'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    listing_id: Mapped[int] = mapped_column(ForeignKey('listings.id'), index=True)
+    listing_version: Mapped[int]
+    seller_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
     sha256: Mapped[str] = mapped_column(String(64))
     mime: Mapped[str] = mapped_column(String(20))
     size_bytes: Mapped[int]

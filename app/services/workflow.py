@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from ..integrations import ports
-from ..models import (AgentRun, BuyerConfirmation, BuyerImage, Deal, Hold, InventoryReservation, Listing,
+from ..models import (AgentRun, BuyerConfirmation, Deal, Hold, InventoryReservation, Listing,
                       ListingProposal, LoginThrottle, Message, Negotiation, Offer, PauseScope,
                       Refund, SecurityNotice, Settings, User, now)
 from ..security.authentication import digest, utc
@@ -16,8 +16,6 @@ from .audit import actor_context, fingerprint, lock_market, record
 from . import policy_engine as policy
 
 OPEN_NEGOTIATION_STATES = ('qa','negotiating','offer_open')
-BUYER_IMAGES_PER_HOUR = 5          # per buyer, across conversations (vision calls cost compute)
-MAX_IMAGES_PER_NEGOTIATION = 5
 FINANCE_THRESHOLD_CENTS = 50000
 
 
@@ -123,49 +121,6 @@ def send_message(db,nid,body):
         if reply is None:  # real harness: the reply is published asynchronously
             return save(db,message)
     return save(db,Message(negotiation_id=nid,author='agent_mock',content=reply))
-
-
-def precheck_buyer_image(db,nid,buyer_id):
-    """Cheap read-only checks before the slow vision call; store_buyer_image re-checks under the lock."""
-    negotiation=require(db,Negotiation,nid)
-    ensure(negotiation.state in (*OPEN_NEGOTIATION_STATES,'escalated'),'Negotiation not open for images')
-    recent=db.scalar(select(func.count()).select_from(BuyerImage).where(
-        BuyerImage.buyer_id==buyer_id,BuyerImage.created_at>now()-timedelta(hours=1)))
-    if recent>=BUYER_IMAGES_PER_HOUR:
-        raise HTTPException(429,'Request quota exceeded')
-    count=db.scalar(select(func.count()).select_from(BuyerImage).where(BuyerImage.negotiation_id==nid))
-    ensure(count<MAX_IMAGES_PER_NEGOTIATION,'Image limit reached for this conversation')
-
-
-def reserve_buyer_image(db,nid,buyer_id):
-    """Charge bounded inference attempts, releasing the lock before model calls.
-
-    Attempts count even if a later storage check fails. Replayed commands skip this.
-    """
-    lock_market(db)
-    precheck_buyer_image(db,nid,buyer_id)
-    rate_limit(db,f'images:user:{buyer_id}',BUYER_IMAGES_PER_HOUR,3600)
-    db.commit()
-
-
-def store_buyer_image(db,nid,buyer_id,prepared):
-    lock_market(db)
-    negotiation=require(db,Negotiation,nid)
-    ensure(negotiation.state in (*OPEN_NEGOTIATION_STATES,'escalated'),'Negotiation not open for images')
-    count=db.scalar(select(func.count()).select_from(BuyerImage).where(BuyerImage.negotiation_id==nid))
-    ensure(count<MAX_IMAGES_PER_NEGOTIATION,'Image limit reached for this conversation')
-    image=BuyerImage(negotiation_id=nid,buyer_id=buyer_id,**prepared)
-    db.add(image);db.flush()
-    record(db,'buyer_image_uploaded',negotiation_id=nid,image_id=image.id,sha256=image.sha256,mime=image.mime,
-           size_bytes=image.size_bytes,status=image.status,flags=image.flags,vision_model=image.vision_model,
-           extractor=image.extractor,facts_hash=image.facts_hash,
-           dropped_fields=(image.facts or {}).get('dropped_fields'))
-    return save(db,image)
-
-
-def list_buyer_images(db,nid,limit=100,offset=0):
-    return list(db.scalars(select(BuyerImage).where(BuyerImage.negotiation_id==nid)
-                           .order_by(BuyerImage.id).limit(limit).offset(offset)))
 
 
 def begin_negotiating(db,nid):

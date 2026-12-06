@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { apiRead, AuthRequestError, createMarketplaceClient, type AuditEntry, type AuditReport, type BuyerImage, type ChatMessage,
+import { apiRead, AuthRequestError, createMarketplaceClient, type AuditEntry, type AuditReport, type SellerImage, type ChatMessage,
   type Deal, type Hold, type HumanSession, type Listing, type Negotiation, type Offer, type PauseState,
   type Proposal, type Refund, type Rules } from './api'
 
@@ -12,7 +12,7 @@ const labels: Record<string, string> = { qa: 'Questions & answers', negotiating:
   payment_pending: 'Payment pending', completed: 'Completed', escalated: 'Seller review', cancelled: 'Cancelled',
   open: 'Open', confirmed: 'Confirmed', accepted: 'Accepted', rejected: 'Rejected', superseded: 'Replaced',
   refunded: 'Refunded', active: 'Active', sold: 'Sold out', archived: 'Archived', pending: 'Pending', approved: 'Approved',
-  image_shared: 'Shared as description', image_held: 'Held for review' }
+  image_outdated: 'Outdated; upload again', image_shared: 'Shared as description', image_held: 'Held for review' }
 const title = (value: string) => labels[value] || value.replaceAll('_', ' ')
 function Badge({ value }: { value: string }) { return <span className={`badge badge-${value}`}>{title(value)}</span> }
 function Empty({ children }: { children: ReactNode }) { return <p className="empty-state">{children}</p> }
@@ -85,12 +85,12 @@ function readBase64(file: File) {
   })
 }
 
-/** Buyer photo upload (E-02). The agent only ever gets a screened description, never the image. */
-function ImageAttach({ negotiationId, ctx }: { negotiationId: number; ctx: Context }) {
+/** Seller listing photo upload (E-02). The agent only ever gets a screened description, never the image. */
+function ImageAttach({ listingId, listingVersion, ctx }: { listingId: number; listingVersion: number; ctx: Context }) {
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
   const [inputKey, setInputKey] = useState(0)
-  const receipts = useResource<BuyerImage[]>(`/negotiations/${negotiationId}/images`, ctx.revision, ctx.expired)
+  const receipts = useResource<SellerImage[]>(`/seller/listings/${listingId}/images`, ctx.revision, ctx.expired)
   async function attach(file: File | undefined) {
     setError('')
     if (!file) return
@@ -100,20 +100,21 @@ function ImageAttach({ negotiationId, ctx }: { negotiationId: number; ctx: Conte
     setReading(true)
     try {
       const data = await readBase64(file)
-      const receipt = await ctx.run<BuyerImage>(`/negotiations/${negotiationId}/images`, 'POST',
-        { mime: file.type, data_base64: data }, 'Photo attached. Check its status below; send a message to discuss it.')
+      const receipt = await ctx.run<SellerImage>(`/seller/listings/${listingId}/images`, 'POST',
+        { mime: file.type, data_base64: data }, 'Listing photo attached. Check its status below.')
       if (receipt) setInputKey(value => value + 1)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The photo could not be attached.')
     } finally { setReading(false) }
   }
   return <div className="image-attach">
-    <label>Attach a photo <small>(JPEG, PNG or WebP, up to 5 MB)</small>
-      <input key={inputKey} type="file" accept={IMAGE_TYPES.join(',')} disabled={reading} onChange={event => void attach(event.target.files?.[0])} />
+    <label>Listing photos <small>(JPEG, PNG or WebP, up to 5 MB)</small>
+      <input key={inputKey} type="file" accept={IMAGE_TYPES.join(',')} disabled={reading || !ctx.fresh} onChange={event => void attach(event.target.files?.[0])} />
     </label>
     {error && <p role="alert">{error}</p>}
+    {receipts.error && <p role="alert">{receipts.error}</p>}
     {receipts.data && receipts.data.length > 0 && <ul className="image-receipts" aria-label="Attached photos">{receipts.data.map(item =>
-      <li key={item.id}>{item.mime.replace('image/', '').toUpperCase()} · {Math.max(1, Math.round(item.size_bytes / 1024))} KB · {date(item.created_at)} <Badge value={item.status === 'ok' ? 'image_shared' : 'image_held'} /></li>)}</ul>}
+      <li key={item.id}>{item.mime.replace('image/', '').toUpperCase()} · {Math.max(1, Math.round(item.size_bytes / 1024))} KB · {date(item.created_at)} <Badge value={item.listing_version !== listingVersion ? 'image_outdated' : item.status === 'ok' ? 'image_shared' : 'image_held'} /></li>)}</ul>}
   </div>
 }
 
@@ -182,7 +183,6 @@ function Conversations({ ctx, listings, starting, clearStarting }: { ctx: Contex
           {open && (buyer || current.seller_taken_over) && <form className="message-form" onSubmit={event => { event.preventDefault(); setComposeError(''); const content = draft.trim(); if (!content) { setComposeError('Write a message first.'); return }
             void ctx.run<ChatMessage>(`${buyer ? '' : '/seller'}/negotiations/${selected}/messages`, 'POST', { content }, 'Message sent.').then(value => { if (value) { setDraft(''); setMessagePage(0) } })
           }}><label>{buyer ? 'Your message' : 'Reply to the buyer'}<textarea maxLength={2000} required rows={3} value={draft} onChange={event => setDraft(event.target.value)} /></label><div className="button-row"><small>{draft.length}/2000</small><button>Send message</button></div>{composeError && <p role="alert">{composeError}</p>}</form>}
-          {open && buyer && selected && <ImageAttach key={selected} negotiationId={selected} ctx={ctx} />}
           {!buyer && current.seller_taken_over && open && <form key={current.id} className="manual-offer" onSubmit={event => { event.preventDefault(); const form = event.currentTarget; setSellerOfferError(''); try {
             const data = new FormData(form); const ids = String(data.get('ids') || '').split(',').map(value => Number(value.trim()))
             if (ids.some(id => !Number.isSafeInteger(id) || id < 1) || !ids.includes(current.listing_id) || new Set(ids).size !== ids.length) throw new Error('Use unique listing IDs including this conversation’s item.')
@@ -258,6 +258,7 @@ function SellerEditor({ listing, ctx, close }: { listing: Listing | null; ctx: C
       {listing && <><label>FAQ<textarea name="faq" maxLength={2000} rows={3} defaultValue={listing.faq} /></label><label className="checkbox"><input name="archived" type="checkbox" defaultChecked={listing.status === 'archived'} />Archive this listing</label></>}
       <button disabled={!ctx.fresh}>Save listing</button>
     </form>{error && <p role="alert">{error}</p>}
+    {listing && <ImageAttach key={listing.id} listingId={listing.id} listingVersion={listing.version} ctx={ctx} />}
     {listing && <div className="private-rules"><p className="eyebrow">PRIVATE · SELLER ONLY</p><h4>Reserve & negotiation rules</h4>
       {rules.loading ? <p>Loading private rules…</p> : rules.error && !rulesMissing ? <p role="alert">{rules.error}</p> : <form key={rules.data?.version ?? 'new'} onSubmit={event => { event.preventDefault(); setError(''); try {
         const data = new FormData(event.currentTarget)

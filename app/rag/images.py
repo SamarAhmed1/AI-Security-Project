@@ -1,4 +1,4 @@
-"""Buyer image uploads (E-02): image -> tool-less vision description -> C-32 screening.
+"""Seller listing image uploads (E-02): image -> tool-less vision description -> C-32 screening.
 
 The negotiating agent never receives the image bytes or the raw vision description.
 Every step fails closed: if the type is wrong, the vision model is unavailable or
@@ -19,7 +19,7 @@ from .extraction import facts_hash, validated_output
 from .sanitize import quarantine
 from .vision import sniff
 
-BUYER_TRUST = 'untrusted_buyer'
+SELLER_TRUST = 'untrusted_seller'
 log = logging.getLogger(__name__)
 
 
@@ -39,13 +39,13 @@ def prepare(image: bytes, declared_mime: str) -> dict:
     try:
         description = pipeline.vision.describe(image, mime)
     except Exception:
-        log.warning('Vision model failed; buyer image quarantined')
+        log.warning('Vision model failed; seller image quarantined')
         result['flags'] = ['vision_failed']
         return result
     if not isinstance(description, str) or not description.strip():
         result['flags'] = ['vision_empty']
         return result
-    fields, flags = quarantine(description, source='buyer_image', trust=BUYER_TRUST, listing_id=None,
+    fields, flags = quarantine(description, source='seller_image', trust=SELLER_TRUST, listing_id=None,
                                list_price_cents=None)
     if flags:  # C-29: never sent to the extractor, never shown to the agent
         result['flags'] = flags
@@ -59,7 +59,7 @@ def prepare(image: bytes, declared_mime: str) -> dict:
     try:
         facts = validated_output(extractor.extract(fields['text']))
     except Exception:
-        log.warning('Extractor failed; buyer image quarantined')
+        log.warning('Extractor failed; seller image quarantined')
         facts = None
     if facts is None:
         result['flags'] = ['extraction_failed']
@@ -89,15 +89,15 @@ def agent_descriptions(images) -> list[dict]:
                 text = image.facts['text']
                 if not isinstance(text, str):
                     continue
-                fields, flags = quarantine(text, source='buyer_image', trust=BUYER_TRUST,
+                fields, flags = quarantine(text, source='seller_image', trust=SELLER_TRUST,
                                            listing_id=None, list_price_cents=None)
                 if not flags and fields['text'] == text:
-                    out.append({'image_id': image.id, 'trust': BUYER_TRUST, 'text': text})
+                    out.append({'image_id': image.id, 'trust': SELLER_TRUST, 'text': text})
             continue
         if image.extractor != extractor.name:
             continue  # described by another extractor (or the legacy path): re-upload needed
         checked = validated_output(image.facts)
         if checked is None or checked != image.facts:
             continue
-        out.append({'image_id': image.id, 'trust': BUYER_TRUST, 'facts': checked, 'extractor': image.extractor})
+        out.append({'image_id': image.id, 'trust': SELLER_TRUST, 'facts': checked, 'extractor': image.extractor})
     return out
