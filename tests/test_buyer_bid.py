@@ -229,3 +229,66 @@ def test_context_and_tool_reject_message_from_another_negotiation(raw_client, da
     assert bridge_context(c, envelope)['accept_buyer_price_cents'] is None
     response = tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': 29000})
     assert response.status_code == 409, response.text
+
+
+@pytest.mark.parametrize('price,status', [(30000, 200), (28500, 200), (27500, 200), (27000, 409), (25500, 409), (28000, 409)])
+def test_agent_can_choose_higher_counter_or_exact_bid_but_not_skip_bounds(raw_client, database_engine, price, status):
+    c = raw_client; nid = start(c, database_engine)
+    # A buyer's verdict budget is shared across conversations for this listing.
+    with Session(database_engine) as db:
+        db.add(BuyerBudget(buyer_id=1, listing_id=1, verdicts=2))
+        db.commit()
+    say(c, database_engine, nid, 'I can offer $275.')
+    envelope = claim(c)
+    decisions = bridge_context(c, envelope)
+    assert decisions['offer_choices_cents'] == [30000, 28500, 27500]
+    assert decisions['accept_buyer_price_cents'] == 27500
+    assert decisions['open_offer_cents'] is None
+    assert tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': price}).status_code == status
+
+
+def test_eligible_bid_is_optional_and_does_not_allow_a_lower_ladder_price(raw_client, database_engine):
+    c = raw_client; nid = start(c, database_engine)
+    quote(c, database_engine, nid, 30000)
+    advance_cooldown(database_engine, nid)
+    say(c, database_engine, nid, 'How about $290?')
+    envelope = claim(c)
+    decisions = bridge_context(c, envelope)
+    assert decisions['open_offer_cents'] == 30000  # agent can hold this existing offer
+    assert decisions['offer_choices_cents'] == [29000]
+    # $285 is a ladder price above the reserve, but undercuts this eligible buyer bid.
+    assert tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': 28500}).status_code == 409
+
+
+def test_new_choices_do_not_drift_after_rejected_attempt(raw_client, database_engine):
+    c = raw_client; nid = start(c, database_engine)
+    say(c, database_engine, nid, 'Can you do better?')
+    envelope = claim(c)
+    before = bridge_context(c, envelope)
+    assert before['offer_choices_cents'] == [30000]
+    assert tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': 25500}).status_code == 409
+    after = bridge_context(c, envelope)
+    assert after['offer_choices_cents'] == before['offer_choices_cents']
+    assert after['next_counter_cents'] == before['next_counter_cents']
+
+
+@pytest.mark.parametrize('bid', [300, 320])
+def test_bid_meeting_open_offer_does_not_unlock_a_cheaper_counter(raw_client, database_engine, bid):
+    c = raw_client; nid = start(c, database_engine)
+    quote(c, database_engine, nid, 30000)
+    advance_cooldown(database_engine, nid)
+    say(c, database_engine, nid, f'I can pay ${bid}.')
+    envelope = claim(c)
+    decisions = bridge_context(c, envelope)
+    assert decisions['offer_choices_cents'] == []
+    assert decisions['open_offer_cents'] == 30000
+    assert tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': 28500}).status_code == 409
+
+
+def test_qa_does_not_publish_offer_choices_before_buyer_consent(raw_client, database_engine):
+    c = raw_client; nid = start(c, database_engine)
+    human(c, database_engine, 1)
+    assert c.post(P + f'/negotiations/{nid}/messages', json={'content': 'Does the shutter work?'}).status_code == 200
+    decisions = bridge_context(c, claim(c))
+    assert decisions['offer_choices_cents'] == []
+    assert decisions['open_offer_cents'] is None

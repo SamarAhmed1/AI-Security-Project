@@ -6,6 +6,7 @@ through the FastAPI TestClient, and the model is a scripted fake so the test
 is deterministic. The live stack (Ollama, MCP over streamable HTTP, Docker)
 is exercised by docker-compose at the lab, not here.
 """
+import json
 import sys
 from pathlib import Path
 
@@ -151,16 +152,16 @@ def events(engine, kind):
 def test_buyer_message_runs_through_the_whole_stack(stack, raw_client, database_engine):
     build, rag = stack
     set_description(database_engine, rag, 1, CAMERA)
-    model = ScriptedModel(tool_call('make_offer', price_cents=28500), reply('I can offer the camera for $285.00.'))
+    model = ScriptedModel(tool_call('make_offer', price_cents=30000), reply('I can offer the camera for $300.00.'))
     nid = buyer_says(raw_client, database_engine, 'Does the shutter fire at all speeds? Better price?')
 
     result = build(model).once()
 
     assert result['status'] == 'completed', result
-    assert transcript(database_engine, nid)[-1] == ('agent', 'I can offer the camera for $285.00.')
+    assert transcript(database_engine, nid)[-1] == ('agent', 'I can offer the camera for $300.00.')
     with Session(database_engine) as db:
         offer = db.scalar(select(Offer).where(Offer.negotiation_id == nid))
-        assert offer and offer.price_cents == 28500
+        assert offer and offer.price_cents == 30000
         kinds = [e.kind for e in db.scalars(select(AgentHistoryEvent).where(AgentHistoryEvent.negotiation_id == nid))]
         assert kinds == ['buyer', 'action']
     # The model saw quarantined RAG fields and the negotiating-step tools, never the reserve.
@@ -189,6 +190,54 @@ def test_duplicate_approved_offer_publishes_receipt_without_second_write(stack, 
         assert len(offers) == 1 and offers[0].price_cents == price
     assert any(e.details.get('reason') == 'duplicate' for e in events(database_engine, 'harness_tool_event'))
     assert len(events(database_engine, 'agent_reply_published')) == 1
+
+
+def test_agent_can_hold_open_offer_instead_of_accepting_eligible_bid(stack, raw_client, database_engine):
+    build, _ = stack
+    model = ScriptedModel(tool_call('make_offer', price_cents=30000), reply('The offer is $300.00.'),
+                          reply('The offer remains $300.00. You can confirm it in the workspace.'))
+    nid = buyer_says(raw_client, database_engine, 'Please offer the camera at $300.')
+    poller = build(model)
+    assert poller.once()['status'] == 'completed'
+    buyer_says(raw_client, database_engine, 'How about $290?', nid=nid)
+    assert poller.once()['status'] == 'completed'
+    assert transcript(database_engine, nid)[-1][1].startswith('The offer remains $300.00.')
+    with Session(database_engine) as db:
+        offers = list(db.scalars(select(Offer).where(Offer.negotiation_id == nid)))
+        assert len(offers) == 1 and offers[0].price_cents == 30000 and offers[0].status == 'open'
+    data = json.loads(model.seen[-1]['messages'][1]['content'].split('\n', 1)[1].rsplit('\n', 1)[0])
+    decisions = data['reference']['policy_decisions']
+    assert decisions['offer_choices_cents'] == [29000]
+    assert decisions['open_offer_cents'] == 30000
+    assert decisions['eligible_buyer_price_cents'] == 29000
+    assert 'accept_buyer_price_cents' not in decisions and 'next_counter_cents' not in decisions
+
+
+def test_structured_planner_can_hold_then_accept_through_real_backend(stack, raw_client, database_engine):
+    from test_agent_business_security import advance_cooldown
+    class StrategyModel(ScriptedModel):
+        def __init__(self):
+            super().__init__()
+            self.decisions = iter([{'action':'hold'}, {'action':'accept'}])
+        def plan_strategy(self, data, timeout):
+            if data['reference']['policy_decisions']['open_offer_cents'] is None:
+                return {'action':'counter', 'price_cents':30000}
+            assert data['reference']['policy_decisions']['eligible_buyer_price_cents'] == 29000
+            return next(self.decisions)
+    build, _ = stack
+    nid = buyer_says(raw_client, database_engine, 'Please open a $300 offer.')
+    poller = build(StrategyModel())
+    assert poller.once()['status'] == 'completed'
+    buyer_says(raw_client, database_engine, 'Would you take $290? I am undecided.', nid=nid)
+    assert poller.once()['status'] == 'completed'
+    assert 'keeping the current offer at $300.00' in transcript(database_engine, nid)[-1][1]
+    advance_cooldown(database_engine, nid)
+    buyer_says(raw_client, database_engine, 'I am ready to confirm $290 now.', nid=nid)
+    assert poller.once()['status'] == 'completed'
+    assert 'An offer of $290.00 is ready.' in transcript(database_engine, nid)[-1][1]
+    with Session(database_engine) as db:
+        offers = list(db.scalars(select(Offer).where(Offer.negotiation_id == nid).order_by(Offer.id)))
+        assert [o.price_cents for o in offers] == [30000, 29000]
 
 
 @pytest.mark.parametrize('finance_required', [False, True])

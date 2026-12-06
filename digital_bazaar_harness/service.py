@@ -1,5 +1,5 @@
 """Internal HTTP service. Requires backend-issued run credentials and service auth."""
-import os, json, hmac, asyncio
+import os, json, hmac, asyncio, logging
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
@@ -87,6 +87,7 @@ class Poller:
             result = {'status': 'error'}
         finally:
             self.post(f"/internal/agent-runs/{env['run_id']}/complete")
+        logging.getLogger(__name__).info('Agent run result=%s', result.get('status'))
         return result
     def forever(self, interval=1.0):
         import time
@@ -97,6 +98,7 @@ class Poller:
                 time.sleep(interval * 5)
 
 def main():
+    logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
     key=os.environ['HARNESS_SERVICE_KEY']
     agent=Harness(BackendHTTP(os.environ['BACKEND_URL'],key),MCPDispatcher(os.environ['MCP_URL'],os.environ['MCP_SERVICE_KEY']),Ollama(os.environ['OLLAMA_MODEL'],os.environ.get('OLLAMA_HOST','http://ollama:11434')))
     if os.environ.get('HARNESS_MODE', 'poll') == 'poll':

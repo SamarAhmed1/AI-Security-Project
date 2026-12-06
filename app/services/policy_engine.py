@@ -147,6 +147,51 @@ def run_accepted_bid(db, actor, negotiation):
     return acceptable_bid(listing, rule, run.served_verdicts, message.content, open_offer_price(db, negotiation))
 
 
+def run_offer_choices(db, actor, negotiation):
+    """Public choices for a served run; the model chooses the negotiation tactic.
+
+    Keep the frozen concession step, exact parsed-bid exception and 5% rule.
+    Calls without served context retain the existing ladder-only restrictions.
+    """
+    run = db.get(AgentRun, actor.get('run_id')) if actor.get('kind') == 'agent' else None
+    if run is None or run.served_verdicts is None:
+        return None
+    require(run.negotiation_id == negotiation.id)
+    if negotiation.state not in ('negotiating', 'offer_open'):
+        return {'offer_choices_cents': [], 'open_offer_cents': None}
+    listing = db.get(Listing, negotiation.listing_id)
+    rule = db.get(SellerRule, negotiation.listing_id)
+    if listing is None or rule is None:
+        return {'offer_choices_cents': [], 'open_offer_cents': None}
+    latest = db.scalar(select(Offer).where(Offer.negotiation_id == negotiation.id)
+                       .order_by(Offer.id.desc()).limit(1))
+    single = latest if latest is not None and latest.listing_ids == [listing.id] else None
+    current = single if (single is not None and single.status == 'open'
+                         and single.listing_versions == {str(listing.id): listing.version}
+                         and single.rule_versions == {str(listing.id): rule.version}) else None
+    message = db.get(Message, run.message_id) if run.message_id else None
+    bid = (buyer_bid_cents(message.content) if message is not None and message.author == 'buyer'
+           and message.negotiation_id == negotiation.id else None)
+    if current is not None and bid is not None and bid >= current.price_cents:
+        return {'offer_choices_cents': [], 'open_offer_cents': current.price_cents}
+    accepted = run_accepted_bid(db, actor, negotiation)
+    step = next_counter(listing, rule, run.served_verdicts)
+    choices = set()
+    if step is not None:
+        minimum = max(step, accepted or 0)
+        concession = max(1, (listing.price_cents * 5 + 99) // 100)
+        for price in ladder_prices(listing.price_cents):
+            if price < minimum:
+                continue
+            if single is not None and (price >= single.price_cents or single.price_cents - price < concession):
+                continue
+            choices.add(price)
+        if accepted is not None:
+            choices.add(accepted)
+    return {'offer_choices_cents': sorted(choices, reverse=True),
+            'open_offer_cents': current.price_cents if current is not None else None}
+
+
 def check_price(listings,rules,price,*,ladder=False,buyer_bid=None):
     total=sum(item.price_cents for item in listings)
     require(sum(effective_minimum(item,rule) for item,rule in zip(listings,rules))<=price<=total)

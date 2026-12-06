@@ -142,6 +142,24 @@ python -B service.py
 
 Then the frontend as usual (`.\scripts\frontend.ps1`, http://127.0.0.1:5173).
 
+## Negotiation choices
+
+The backend publishes `offer_choices_cents` and `open_offer_cents` for each served run.
+The agent chooses whether to counter, accept an eligible buyer bid, hold the existing
+price, ask a useful question, or escalate. For pricing requests, Qwen first selects a
+tactic through a tool-less structured JSON call. The controller validates that choice
+and submits any price change through MCP; hold responses and approved offer acknowledgements
+use backend-validated templates. Invalid strategy output keeps the current offer. An eligible bid is optional; it is no longer
+an instruction to accept. Holding an offer creates no new offer or verdict.
+
+New single-listing offers must match the published choices. Those choices preserve the
+run's frozen ladder step, reserve/discount limits, exact-bid exception, cooldown,
+5% concession rule and shared verdict budget. A refused attempt cannot unlock a lower
+step within that run. The model never sees the seller's reserve. For example, with
+$300 open and a $290 eligible bid, it may accept $290 or hold $300; a $295 counter
+remains disallowed by the existing ladder/concession rules. Calls without served
+context keep the existing ladder-only restrictions and cannot use the buyer-bid exception.
+
 ## Tests
 
 ```powershell

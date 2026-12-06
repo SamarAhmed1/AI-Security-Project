@@ -185,10 +185,11 @@ def context(body: ContextIn, request: Request, response: Response, db=Depends(db
     verdicts = run.served_verdicts
     next_counter = policy.next_counter(item, rule, verdicts) if item and rule else None
     # The buyer's own price, parsed from the stored message that queued this run, when it
-    # already meets the next counter: the agent offers it instead of countering lower.
+    # already meets the next counter: accepting it is optional; holding/countering may be chosen.
     accept = policy.run_accepted_bid(db, {'kind': 'agent', 'run_id': run.id}, negotiation)
     decisions = {'next_counter_cents': next_counter, 'accept_buyer_price_cents': accept,
                  'free_shipping_allowed': bool(rule and rule.free_shipping)}
+    decisions.update(policy.run_offer_choices(db, {'kind': 'agent', 'run_id': run.id}, negotiation))
     retrieval = build_reference(db, listing_id=negotiation.listing_id, seller_id=negotiation.seller_id,
                                 buyer_message=body.buyer_message, negotiation_id=negotiation.id)
     # E-02: the current listing's seller photos, as screened facts only (never bytes or raw descriptions).

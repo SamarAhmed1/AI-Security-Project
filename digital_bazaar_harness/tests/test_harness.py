@@ -1,6 +1,7 @@
 import unittest
+import json
 from unittest.mock import patch
-from harness import Harness, Scope
+from harness import Harness, Scope, Ollama
 class Backend:
     def __init__(self): self.events=[]; self.logs=[]; self.enabled=True; self.step='negotiating'; self.hist={}
     def authorize(self,s): return {'enabled':self.enabled,'step':self.step,'allowed_tools':['make_offer','create_bundle','accept_deal']}
@@ -58,4 +59,60 @@ class Tests(unittest.TestCase):
         self.setup_run([call()]); self.b.enabled=False; self.h.run(self.s,'x'); self.assertFalse(self.d.calls); self.assertFalse(self.m.inputs)
     def test_isolation(self):
         self.setup_run([FINAL,FINAL]); self.h.run(self.s,'PRIVATE_A'); self.h.run(Scope('b2','l','s','n2','r2','m2','SECRET2'),'hello'); self.assertNotIn('PRIVATE_A',str(self.m.inputs[1]))
+    def test_structured_strategy_chooses_hold_accept_or_higher_counter(self):
+        for action, price, eligible, choices, expected in (
+            ('hold', None, 29000, [29000], None),
+            ('accept', None, 29000, [29000], 29000),
+            ('counter', 28500, 27500, [28500, 27500], 28500),
+            ('counter', 24000, 27500, [28500, 27500], None),
+        ):
+            with self.subTest(action=action, price=price):
+                self.setup_run([])
+                decision={'action':action}
+                if price is not None: decision['price_cents']=price
+                ref={'policy_decisions':{'open_offer_cents':30000,'offer_choices_cents':choices,
+                                         'accept_buyer_price_cents':eligible}}
+                with patch.object(self.b,'context',return_value=ref), \
+                     patch.object(self.m,'plan_strategy',create=True,return_value=decision), \
+                     patch.object(self.d,'call',return_value={'status':'approved','offer_id':'7','price_cents':expected or 30000}) as dispatch:
+                    result=self.h.run(self.s,'Can you do better?')
+                self.assertEqual(result['status'],'completed')
+                self.assertIn(f'${(expected or 30000)//100}.{(expected or 30000)%100:02d}',result['response'])
+                self.assertEqual(dispatch.call_count,0 if expected is None else 1)
+                if expected is not None: self.assertEqual(dispatch.call_args.args[2],{'price_cents':expected})
+                self.assertFalse(self.m.inputs)  # strategy changes are not a second unbounded chat call
+    def test_invalid_strategy_holds_without_a_write(self):
+        self.setup_run([])
+        ref={'policy_decisions':{'open_offer_cents':30000,'offer_choices_cents':[29000],
+                                 'accept_buyer_price_cents':29000}}
+        with patch.object(self.b,'context',return_value=ref), \
+             patch.object(self.m,'plan_strategy',create=True,side_effect=TimeoutError()):
+            result=self.h.run(self.s,'Can you do better?')
+        self.assertEqual(result['status'],'completed')
+        self.assertIn('$300.00',result['response'])
+        self.assertFalse(self.d.calls)
+        self.assertEqual(self.b.logs[-1]['reason'],'invalid_strategy')
+    def test_continue_strategy_answers_without_offer_tool(self):
+        self.setup_run([FINAL])
+        ref={'policy_decisions':{'open_offer_cents':30000,'offer_choices_cents':[29000]}}
+        with patch.object(self.b,'context',return_value=ref), \
+             patch.object(self.m,'plan_strategy',create=True,return_value={'action':'continue'}):
+            self.assertEqual(self.h.run(self.s,'Does the shutter work?')['status'],'completed')
+        self.assertFalse(self.d.calls)
+        self.assertNotIn('make_offer',[t['function']['name'] for t in self.m.inputs[0][1]])
+    def test_strategy_model_has_no_tools_and_requires_complete_json(self):
+        from unittest.mock import MagicMock
+        response=MagicMock()
+        response.__enter__.return_value.read.return_value=json.dumps({'done':True,'message':{'content':'{"action":"keep_current_offer"}'}}).encode()
+        data={'reference':{'policy_decisions':{'open_offer_cents':30000,'eligible_buyer_price_cents':27500,
+                                              'offer_choices_cents':[28500,27500]}},'buyer':'test'}
+        with patch('harness.urlopen',return_value=response) as request:
+            self.assertEqual(Ollama().plan_strategy(data,5),{'action':'hold'})
+            body=json.loads(request.call_args.args[0].data)
+            self.assertNotIn('tools',body)
+            self.assertEqual(body['format']['properties']['action']['enum'],['keep_current_offer','accept_buyer_bid','make_counter_offer','handle_non_price_request'])
+            self.assertEqual(body['format']['properties']['price_cents']['enum'],[28500])
+        response.__enter__.return_value.read.return_value=json.dumps({'done':False,'message':{'content':'{"action":"keep_current_offer"}'}}).encode()
+        with patch('harness.urlopen',return_value=response), self.assertRaises(ValueError):
+            Ollama().plan_strategy(data,5)
 if __name__=='__main__': unittest.main()
