@@ -17,8 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select, text
 
 from ..database import db_session
-from ..models import AgentHistoryEvent, AgentRun, Listing, Message, SecurityNotice, SellerRule, Settings
+from ..models import AgentHistoryEvent, AgentRun, BuyerImage, Listing, Message, SecurityNotice, SellerRule, Settings
 from ..rag.context import build_reference
+from ..rag.images import agent_descriptions
 from ..security.agent_identity import TOOLS_BY_STATE, check_service
 from ..services import policy_engine as policy
 from ..services.audit import fingerprint, lock_market, record
@@ -190,14 +191,23 @@ def context(body: ContextIn, request: Request, response: Response, db=Depends(db
                  'free_shipping_allowed': bool(rule and rule.free_shipping)}
     retrieval = build_reference(db, listing_id=negotiation.listing_id, seller_id=negotiation.seller_id,
                                 buyer_message=body.buyer_message, negotiation_id=negotiation.id)
+    # E-02: the buyer's most recent images, as screened facts only (never bytes or raw descriptions).
+    recent_images = [] if db.get(Settings, 1).retrieval_paused else db.scalars(select(BuyerImage).where(BuyerImage.negotiation_id == negotiation.id,
+                                                        BuyerImage.buyer_id == negotiation.buyer_id,
+                                                        BuyerImage.status == 'ok')
+                               .order_by(BuyerImage.id.desc()).limit(3)).all()
+    image_descriptions = agent_descriptions(reversed(recent_images))
     manifest = {**retrieval['manifest'], 'run_id': run.id, 'listing_version': item.version if item else None,
-                'listing_ids': [row['id'] for row in projected]}
+                'listing_ids': [row['id'] for row in projected],
+                'buyer_images': [{'image_id': image.id, 'facts_hash': image.facts_hash} for image in recent_images
+                                 if any(d['image_id'] == image.id for d in image_descriptions)]}
     out = {'listing_public': current, 'other_listings': others,
            'extracted_reference': retrieval['extracted_reference'],
-           'policy_decisions': decisions, 'buyer_image_descriptions': [], 'manifest': manifest}
+           'policy_decisions': decisions, 'buyer_image_descriptions': image_descriptions, 'manifest': manifest}
     record(db, 'agent_context_served', run_id=run.id, negotiation_id=negotiation.id,
            context_hash=fingerprint({k: v for k, v in out.items() if k != 'manifest'}),
-           rag_chunks=[chunk['chunk_id'] for chunk in manifest.get('rag', {}).get('chunks', [])])
+           rag_chunks=[chunk['chunk_id'] for chunk in manifest.get('rag', {}).get('chunks', [])],
+           image_ids=[entry['image_id'] for entry in image_descriptions])
     db.commit()  # keeps the rag_retrieved and context audit events
     return out
 

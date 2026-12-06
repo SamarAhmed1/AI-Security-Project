@@ -276,3 +276,22 @@ class AgentHistoryEvent(CreatedRecord, Base):
     run_id: Mapped[str] = mapped_column(String(36))
     kind: Mapped[str] = mapped_column(String(20))
     payload: Mapped[dict] = mapped_column(JSON)
+
+
+class BuyerImage(CreatedRecord, Base):
+    """A buyer's uploaded image (E-02). The bytes never reach the agent: the tool-less
+    vision model describes it and C-32 screening reduces that to facts (`facts`)."""
+    __tablename__ = 'buyer_images'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    negotiation_id: Mapped[int] = mapped_column(ForeignKey('negotiations.id'), index=True)
+    buyer_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    mime: Mapped[str] = mapped_column(String(20))
+    size_bytes: Mapped[int]
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    status: Mapped[str] = mapped_column(String(20))      # ok | quarantined
+    flags: Mapped[list] = mapped_column(JSON)
+    facts: Mapped[dict | None] = mapped_column(JSON)
+    facts_hash: Mapped[str | None] = mapped_column(String(64))
+    vision_model: Mapped[str | None] = mapped_column(String(120))
+    extractor: Mapped[str | None] = mapped_column(String(120))

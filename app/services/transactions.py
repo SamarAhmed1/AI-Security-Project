@@ -21,6 +21,11 @@ async def write_context(request: Request, idempotency_key: str = Header(min_leng
                                 'method': request.method, 'hash': fingerprint(body)}
 
 
+def command_key(db, user):
+    context = db.info['write_context']
+    return fingerprint([user.id, user.role, context['path'], context['method'], context['key']])
+
+
 def atomic(model):
     def decorate(function):
         @wraps(function)
@@ -28,7 +33,7 @@ def atomic(model):
             db, user = kwargs['db'], kwargs['user']
             context = db.info['write_context']
             lock_market(db)
-            key = fingerprint([user.id, user.role, context['path'], context['method'], context['key']])
+            key = command_key(db, user)
             existing = db.get(IdempotencyRecord, key)
             if existing:
                 if existing.request_hash != context['hash']:

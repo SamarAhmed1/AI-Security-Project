@@ -62,6 +62,12 @@ Swagger (local only): http://127.0.0.1:8000/docs.
   the extracted facts. Check it on the real model with repeated trials (model-level control):
   `docker compose exec backend python -m app.rag.extractor_canary --runs 20`. Report `containment`
   (must be N/N) and `useful_extraction`. `RAG_EXTRACTOR=none` turns it off (legacy cleaned-text path).
+- Buyer photos (E-02): in a conversation the buyer can attach a JPEG, PNG or WebP (up to 5 MB, 5 per
+  conversation, 5 per hour). The agent never gets the photo: the vision model (currently `MockVision`,
+  a stand-in that returns fixed text) describes it, C-29 screens the description, and with
+  `RAG_EXTRACTOR` set only C-32 facts reach `buyer_image_descriptions`. Anything that fails a step is
+  stored as `quarantined` (shown to the buyer as "Held for review"). A real vision model replaces
+  `MockVision` behind `VisionPort` (planned with the GPT switch).
 - After enabling extraction or changing its model, run `python -m app.rag.reindex`
   in the backend environment. Legacy chunks and facts from another extractor are
   excluded until re-ingested. Each extracted chunk records a validated facts hash;
@@ -151,6 +157,12 @@ over HTTP (skipped if the `mcp` package is not installed).
 
 ## Known limits
 
+- Buyer photos are stored in PostgreSQL (`buyer_images`) for the life of the deployment; there is no
+  deletion or retention job yet. The vision model is a stand-in until the GPT switch.
+  File validation checks size and signatures, not full image decoding. The proxy caps upload
+  requests at 8 MB; keep direct backend access restricted. Inference attempts consume the
+  hourly quota before model work, including attempts that later fail storage checks.
+  Uploading a photo does not start an agent run; send a message to discuss it.
 - C-32 extraction runs during ingestion, up to 20 model calls per listing, in the request that saved
   the listing (after commit). A seller edit therefore takes longer while the model runs.
   Seller titles are omitted from agent projections; the public buyer/seller listing UI is unchanged.

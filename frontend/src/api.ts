@@ -92,6 +92,8 @@ export interface Negotiation {
   seller_taken_over: boolean; created_at: string
 }
 export interface ChatMessage { id: number; author: string; content: string; created_at: string }
+/** Upload receipt only: the API never returns the image, its description or the agent's facts. */
+export interface BuyerImage { id: number; negotiation_id: number; mime: string; size_bytes: number; sha256: string; status: 'ok' | 'quarantined'; created_at: string }
 export interface Offer {
   id: number; negotiation_id: number; listing_ids: number[]; price_cents: number
   shipping: string; status: string; listing_versions: Record<string, number>; rule_versions: Record<string, number>

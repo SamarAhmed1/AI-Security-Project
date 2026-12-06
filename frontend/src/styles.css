@@ -787,3 +787,23 @@ td strong {
     padding:9px 12px;
   }
 }
+
+.image-attach {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.image-attach input[type="file"] {
+  display: block;
+  margin-top: 0.35rem;
+}
+
+.image-receipts {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
