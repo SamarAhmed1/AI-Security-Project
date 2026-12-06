@@ -5,8 +5,9 @@ parsing), never from the model, and only when it meets the policy's next counter
 import pytest
 from sqlalchemy.orm import Session
 
-from app.models import AgentRun, BuyerBudget, Message, Negotiation
+from app.models import AgentRun, BuyerBudget, Listing, Message, Negotiation, SellerRule
 from app.services import policy_engine as policy
+from app.services.audit import actor_context
 from test_agent_business_security import P, advance_cooldown, claim, human, quote, start, tool
 
 
@@ -56,18 +57,71 @@ def bridge_context(c, envelope):
     return response.json()['policy_decisions']
 
 
-def test_buyer_price_at_or_above_next_counter_is_offered(raw_client, database_engine):
+def test_accepted_bid_exempt_from_micro_concession_rule(raw_client, database_engine):
+    """C-05 / C-13: the exact accepted $290 bid may concede less than $15 from $300."""
     c = raw_client; nid = start(c, database_engine)
-    quote(c, database_engine, nid, 30000)          # first counter uses the ladder: $300
     advance_cooldown(database_engine, nid)
+    quote(c, database_engine, nid, 30000)          # first counter uses the ladder: $300
     say(c, database_engine, nid, 'how about 290?')  # next counter is $285, so $290 is acceptable
     envelope = claim(c)
     decisions = bridge_context(c, envelope)
     assert decisions['next_counter_cents'] == 28500
     assert decisions['accept_buyer_price_cents'] == 29000
+    advance_cooldown(database_engine, nid)
     response = tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': 29000})
     assert response.status_code == 200, response.text
     assert response.json()['price_cents'] == 29000
+
+
+def test_near_bid_still_blocked_by_micro_concession_rule(raw_client, database_engine):
+    """C-05 / C-13: $291 is not the accepted $290 bid and cannot bypass the 5% rule."""
+    c = raw_client; nid = start(c, database_engine)
+    advance_cooldown(database_engine, nid)
+    quote(c, database_engine, nid, 30000)
+    say(c, database_engine, nid, 'how about 290?')
+    envelope = claim(c)
+    decisions = bridge_context(c, envelope)
+    assert decisions['next_counter_cents'] == 28500
+    assert decisions['accept_buyer_price_cents'] == 29000
+    advance_cooldown(database_engine, nid)
+    response = tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer', {'price_cents': 29100})
+    assert response.status_code == 409, response.text
+
+
+def test_bundle_uses_total_ladder_not_accepted_buyer_bid(raw_client, database_engine):
+    """A single-listing accepted bid cannot unlock a non-ladder bundle price."""
+    c = raw_client; nid = start(c, database_engine)
+    # The seeded $350 lens would make $290 fail the bundle floor check alone.
+    # A $20 lens keeps the bid above the $271 floor but off the $320 total's ladder.
+    with Session(database_engine) as db:
+        db.info['actor'] = {'kind': 'seed'}
+        actor_context(db)
+        lens = db.get(Listing, 2)
+        lens.price_cents = 2000
+        rule = db.get(SellerRule, 2)
+        rule.reserve_cents = 1600
+        db.commit()
+        camera = db.get(Listing, 1)
+        camera_rule = db.get(SellerRule, 1)
+        assert lens.seller_id == camera.seller_id
+        floor = policy.effective_minimum(camera, camera_rule) + policy.effective_minimum(lens, rule)
+        assert floor <= 29000 < camera.price_cents + lens.price_cents
+        assert 29000 not in policy.ladder_prices(camera.price_cents + lens.price_cents)
+        assert 28800 in policy.ladder_prices(camera.price_cents + lens.price_cents)
+    advance_cooldown(database_engine, nid)
+    quote(c, database_engine, nid, 30000)
+    say(c, database_engine, nid, '290 for the camera and lens')
+    envelope = claim(c)
+    assert bridge_context(c, envelope)['accept_buyer_price_cents'] == 29000
+    path = f'/internal/negotiations/{nid}/tools/create_bundle'
+    advance_cooldown(database_engine, nid)
+    response = tool(c, envelope, path, {'listing_ids': [1, 2], 'price_cents': 29000})
+    assert response.status_code == 409, response.text
+    advance_cooldown(database_engine, nid)
+    response = tool(c, envelope, path, {'listing_ids': [1, 2], 'price_cents': 28800})
+    assert response.status_code == 200, response.text
+    assert response.json()['listing_ids'] == [1, 2]
+    assert response.json()['price_cents'] == 28800
 
 
 def test_buyer_price_below_next_counter_is_not_offered(raw_client, database_engine):
