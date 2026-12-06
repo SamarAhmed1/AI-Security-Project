@@ -1,0 +1,99 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "digital-bazaar",
+      "name": "digital-bazaar",
+      "description": "Maintained AI-BOM: models, datasets and MCP servers that Syft cannot detect from code. Merged with the generated SBOMs in CI. Update this file in the same PR that changes any of these components."
+    }
+  },
+  "components": [
+    {
+      "type": "machine-learning-model",
+      "bom-ref": "model-qwen3-8b",
+      "group": "ollama/library",
+      "name": "qwen3",
+      "version": "8b",
+      "description": "Seller agent generation model, served locally by Ollama (open-weight, no hosted API). Pulled by tag; Ollama image ID 500a1f067a9f observed on the lab PC on 2026-12-05.",
+      "supplier": { "name": "Alibaba Cloud (Qwen team), distributed via registry.ollama.ai" },
+      "licenses": [ { "license": { "id": "Apache-2.0" } } ],
+      "hashes": [],
+      "properties": [
+        { "name": "pin:status", "value": "TODO: record full manifest digest (sha256) and pull/verify by digest" },
+        { "name": "observed:ollama-id", "value": "500a1f067a9f" },
+        { "name": "used-in", "value": "ollama container; harness -> Ollama /api/chat" },
+        { "name": "format", "value": "GGUF (non-executable weights)" }
+      ],
+      "modelCard": { "modelParameters": { "task": "text-generation", "architectureFamily": "qwen3" } }
+    },
+    {
+      "type": "machine-learning-model",
+      "bom-ref": "model-qwen3-1.7b",
+      "group": "ollama/library",
+      "name": "qwen3",
+      "version": "1.7b",
+      "description": "Optional fallback generation model for machines without a GPU (OLLAMA_MODEL=qwen3:1.7b).",
+      "supplier": { "name": "Alibaba Cloud (Qwen team), distributed via registry.ollama.ai" },
+      "licenses": [ { "license": { "id": "Apache-2.0" } } ],
+      "hashes": [],
+      "properties": [
+        { "name": "pin:status", "value": "TODO: record manifest digest, or remove if not used in the demo" },
+        { "name": "format", "value": "GGUF (non-executable weights)" }
+      ]
+    },
+    {
+      "type": "machine-learning-model",
+      "bom-ref": "model-all-minilm-l6-v2",
+      "group": "sentence-transformers",
+      "name": "all-MiniLM-L6-v2",
+      "version": "",
+      "description": "Optional RAG embedding model (RAG_EMBEDDER=minilm). Loader enforces safetensors only, a 40-char revision and the weights' SHA-256 (app/rag/embeddings.py). Default embedder is hash-v1-384.",
+      "supplier": { "name": "sentence-transformers, via huggingface.co" },
+      "licenses": [ { "license": { "id": "Apache-2.0" } } ],
+      "hashes": [],
+      "properties": [
+        { "name": "pin:status", "value": "TODO: set RAG_MINILM_REVISION (commit) and RAG_MINILM_SHA256 (model.safetensors)" },
+        { "name": "format", "value": "safetensors only" },
+        { "name": "used-in", "value": "backend RAG pipeline (only when RAG_EMBEDDER=minilm)" }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "embedder-hash-v1-384",
+      "name": "hash-v1-384",
+      "version": "1",
+      "description": "Default deterministic lexical embedder written in-house (app/rag/embeddings.py). No weights.",
+      "supplier": { "name": "Digital Bazaar team" }
+    },
+    {
+      "type": "library",
+      "bom-ref": "vision-mock",
+      "name": "MockVision",
+      "version": "1",
+      "description": "Placeholder vision port (app/rag/vision.py); returns fixed text. No model weights. Deviation from M1 (Qwen2.5-VL) documented in the final report.",
+      "supplier": { "name": "Digital Bazaar team" }
+    },
+    {
+      "type": "data",
+      "bom-ref": "dataset-seed",
+      "name": "digital-bazaar-seed-data",
+      "version": "1",
+      "description": "Synthetic seed data generated in code: users, listings, seller rules (app/seed.py) and RAG listing text, 3 marketplace policies and the benign canary listing CANARY-T07 (app/rag/demo_seed.py). No real personal data.",
+      "supplier": { "name": "Digital Bazaar team" },
+      "data": [ { "type": "dataset", "name": "seed + demo_seed", "classification": "synthetic" } ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "mcp-digital-bazaar",
+      "name": "digital-bazaar-mcp-server",
+      "version": "integration",
+      "description": "Team-run MCP server (mcp_server/), streamable HTTP. Tool descriptions pinned by manifest SHA-256 (mcp_server/tool_manifest.lock), checked at startup.",
+      "supplier": { "name": "Digital Bazaar team" },
+      "hashes": [ { "alg": "SHA-256", "content": "dcb94780c9e83bd47e18fcce1925f35e7b8e2bec73994cb4dcab95a4b4c1358d" } ],
+      "properties": [ { "name": "hash-of", "value": "tool manifest (descriptions + schemas)" } ]
+    }
+  ]
+}
