@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { apiRead, AuthRequestError, createMarketplaceClient, type AuditEntry, type AuditReport, type ChatMessage,
+import { apiRead, AuthRequestError, createMarketplaceClient, type AuditEntry, type AuditReport, type BuyerImage, type ChatMessage,
   type Deal, type Hold, type HumanSession, type Listing, type Negotiation, type Offer, type PauseState,
   type Proposal, type Refund, type Rules } from './api'
 
@@ -11,7 +11,8 @@ const labels: Record<string, string> = { qa: 'Questions & answers', negotiating:
   closing: 'Awaiting completion', finance_pending: 'Finance review', ready_for_acceptance: 'Approved · awaiting completion',
   payment_pending: 'Payment pending', completed: 'Completed', escalated: 'Seller review', cancelled: 'Cancelled',
   open: 'Open', confirmed: 'Confirmed', accepted: 'Accepted', rejected: 'Rejected', superseded: 'Replaced',
-  refunded: 'Refunded', active: 'Active', sold: 'Sold out', archived: 'Archived', pending: 'Pending', approved: 'Approved' }
+  refunded: 'Refunded', active: 'Active', sold: 'Sold out', archived: 'Archived', pending: 'Pending', approved: 'Approved',
+  image_shared: 'Shared as description', image_held: 'Held for review' }
 const title = (value: string) => labels[value] || value.replaceAll('_', ' ')
 function Badge({ value }: { value: string }) { return <span className={`badge badge-${value}`}>{title(value)}</span> }
 function Empty({ children }: { children: ReactNode }) { return <p className="empty-state">{children}</p> }
@@ -70,6 +71,50 @@ function Holds({ offerId, ctx }: { offerId: number; ctx: Context }) {
   return <ResourceState resource={resource}>{resource.data?.map(hold => <p className="hint" key={hold.id}>
     Hold #{hold.id}: {hold.expired || hold.status !== 'active' || new Date(hold.expires_at).getTime() <= Date.now() ? title(hold.status === 'active' ? 'expired' : hold.status) : `Reserved until ${date(hold.expires_at)}`}
   </p>)}</ResourceState>
+}
+
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+function readBase64(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',', 2)[1] || '')
+    reader.onerror = () => reject(new Error('The file could not be read.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+/** Buyer photo upload (E-02). The agent only ever gets a screened description, never the image. */
+function ImageAttach({ negotiationId, ctx }: { negotiationId: number; ctx: Context }) {
+  const [error, setError] = useState('')
+  const [reading, setReading] = useState(false)
+  const [inputKey, setInputKey] = useState(0)
+  const receipts = useResource<BuyerImage[]>(`/negotiations/${negotiationId}/images`, ctx.revision, ctx.expired)
+  async function attach(file: File | undefined) {
+    setError('')
+    if (!file) return
+    if (!IMAGE_TYPES.includes(file.type)) { setError('Attach a JPEG, PNG or WebP image.'); return }
+    if (!file.size) { setError('Choose a nonempty image.'); return }
+    if (file.size > MAX_IMAGE_BYTES) { setError('Images must be 5 MB or smaller.'); return }
+    setReading(true)
+    try {
+      const data = await readBase64(file)
+      const receipt = await ctx.run<BuyerImage>(`/negotiations/${negotiationId}/images`, 'POST',
+        { mime: file.type, data_base64: data }, 'Photo attached. Check its status below; send a message to discuss it.')
+      if (receipt) setInputKey(value => value + 1)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The photo could not be attached.')
+    } finally { setReading(false) }
+  }
+  return <div className="image-attach">
+    <label>Attach a photo <small>(JPEG, PNG or WebP, up to 5 MB)</small>
+      <input key={inputKey} type="file" accept={IMAGE_TYPES.join(',')} disabled={reading} onChange={event => void attach(event.target.files?.[0])} />
+    </label>
+    {error && <p role="alert">{error}</p>}
+    {receipts.data && receipts.data.length > 0 && <ul className="image-receipts" aria-label="Attached photos">{receipts.data.map(item =>
+      <li key={item.id}>{item.mime.replace('image/', '').toUpperCase()} · {Math.max(1, Math.round(item.size_bytes / 1024))} KB · {date(item.created_at)} <Badge value={item.status === 'ok' ? 'image_shared' : 'image_held'} /></li>)}</ul>}
+  </div>
 }
 
 function Conversations({ ctx, listings, starting, clearStarting }: { ctx: Context; listings: Listing[]; starting: Listing | null; clearStarting: () => void }) {
@@ -137,6 +182,7 @@ function Conversations({ ctx, listings, starting, clearStarting }: { ctx: Contex
           {open && (buyer || current.seller_taken_over) && <form className="message-form" onSubmit={event => { event.preventDefault(); setComposeError(''); const content = draft.trim(); if (!content) { setComposeError('Write a message first.'); return }
             void ctx.run<ChatMessage>(`${buyer ? '' : '/seller'}/negotiations/${selected}/messages`, 'POST', { content }, 'Message sent.').then(value => { if (value) { setDraft(''); setMessagePage(0) } })
           }}><label>{buyer ? 'Your message' : 'Reply to the buyer'}<textarea maxLength={2000} required rows={3} value={draft} onChange={event => setDraft(event.target.value)} /></label><div className="button-row"><small>{draft.length}/2000</small><button>Send message</button></div>{composeError && <p role="alert">{composeError}</p>}</form>}
+          {open && buyer && selected && <ImageAttach key={selected} negotiationId={selected} ctx={ctx} />}
           {!buyer && current.seller_taken_over && open && <form key={current.id} className="manual-offer" onSubmit={event => { event.preventDefault(); const form = event.currentTarget; setSellerOfferError(''); try {
             const data = new FormData(form); const ids = String(data.get('ids') || '').split(',').map(value => Number(value.trim()))
             if (ids.some(id => !Number.isSafeInteger(id) || id < 1) || !ids.includes(current.listing_id) || new Set(ids).size !== ids.length) throw new Error('Use unique listing IDs including this conversation’s item.')

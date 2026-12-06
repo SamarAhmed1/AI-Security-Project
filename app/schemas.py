@@ -89,6 +89,15 @@ class MessageIn(InputModel):
     content: MessageText = Field(examples=['Would you accept $270?'])
 
 
+# 5 MB of image bytes as base64 (4 characters per 3 bytes, padded).
+MAX_IMAGE_BASE64 = 4 * ((5 * 1024 * 1024 + 2) // 3)
+
+
+class BuyerImageIn(InputModel):
+    mime: Literal['image/jpeg', 'image/png', 'image/webp']
+    data_base64: str = Field(min_length=8, max_length=MAX_IMAGE_BASE64)
+
+
 class OfferIn(InputModel):
     price_cents: int = Field(gt=0,le=2147483647,strict=True)
     listing_ids: list[Annotated[int,Field(gt=0,strict=True)]] | None = Field(default=None, min_length=1,max_length=10)
@@ -186,6 +195,16 @@ class MessageOut(CreatedOut):
     negotiation_id: int
     author: str
     content: str
+
+
+class BuyerImageOut(CreatedOut):
+    """Upload receipt. Never includes the image, its description or its facts."""
+    id: int
+    negotiation_id: int
+    mime: str
+    size_bytes: int
+    sha256: str
+    status: Literal['ok', 'quarantined']
 
 
 class OfferOut(CreatedOut):
