@@ -1,7 +1,7 @@
 # Release readiness and remediation evidence
 
 Local remediation date: 2026-12-07. Baseline: `integration` at `860a088`.
-Fix commit: recorded after the code commit is created. The owner approved committing/pushing and authenticated GitHub API verification on 2026-12-07; do not treat the baseline as the fix commit.
+Fix commit: [`11cb7e8`](https://github.com/SamarAhmed1/AI-Security-Project/commit/11cb7e8d545a680361b3da56ddfb1d010d3adf87). The owner approved committing/pushing and authenticated GitHub API verification on 2026-12-07; do not treat the baseline as the fix commit.
 
 ## Changes and evidence
 
@@ -18,7 +18,7 @@ The advisory feed repeats IDs: the backend's 14 records represent **seven unique
 
 ## Remediation log
 
-Each row's decision is **upgrade**; fix commit is **pending**, as described above. CVSS v3.1 base scores below were calculated from the official OSV vectors saved in `before/advisory-severity.json`; one advisory supplies no vector and is explicitly unrated.
+Each row's decision is **upgrade**; fix commit is **11cb7e8**, as described above. CVSS v3.1 base scores below were calculated from the official OSV vectors saved in `before/advisory-severity.json`; one advisory supplies no vector and is explicitly unrated.
 
 | Finding | Advisory | Package before -> after | Severity | Decision |
 |---|---|---|---|---|
@@ -59,7 +59,7 @@ The GitHub connector returned 404 for this repository's run/protection endpoints
 
 The branch-protection endpoint returned **HTTP 403**: "Upgrade to GitHub Pro or make this repository public to enable this feature." Branch protection cannot be enabled under the current private-repository plan. No visibility or billing changes were made.
 
-Verified negative CI evidence: [baseline failure at 860a088](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47722242611).
+Verified workflow-definition failure: [baseline at 860a088](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47722242611) and [initial fix push](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47734171231). These runs created no jobs; they are **not** evidence that a vulnerability gate executed. Official actionlint 1.7.11 found an existing invalid YAML scalar containing `--only-binary=:all:`. Moving that command to a YAML block fixes parsing. The temporary checker was downloaded only to ignored `.local/actionlint`, from the official rhysd/actionlint v1.7.11 release, and its Windows archive was checked against the release SHA-256 `5414b7124a91f4b5abee62e5c9d84802237734f8d15b9b7032732a32c3ebffa3`.
 
 After owner-authorized publication:
 
