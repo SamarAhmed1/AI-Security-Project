@@ -71,3 +71,14 @@ After owner-authorized publication:
 Image Trivy, OSV, gitleaks and hosted Actions runs still need their remote gate results. Fix any failures before recording a green release. No vulnerabilities are suppressed merely to obtain a green result.
 
 The first executable run, [47734515555](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47734515555), revealed two existing CI configuration problems. Trivy and OSV report steps lacked a `reports` directory; jobs now create it before scanning. Recursive OSV scanning did not recognize the custom `.lock` filenames and inferred old transitive versions from the top-level manifests (for example python-multipart 0.0.9 and torch 2.9.1). CI now explicitly passes all four resolved Python lockfiles using OSV's documented `requirements.txt:` parser, plus `frontend/package-lock.json`. This scans the deployed dependency graphs; it adds no advisory suppression. The raw after lockfiles contain the actual fixed versions.
+
+The next run, [47734938745](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47734938745), passed the dependency gate and produced genuine failing Trivy gates on fixable HIGH/CRITICAL findings. Verified raw image reports are preserved in `evidence/scans/before/trivy-*.json`. Remediation updates only container components:
+
+| Finding group | Fix | Decision |
+|---|---|---|
+| SF-08: Debian OpenSSL / zstd | Exact security-repository package versions in the three Python images | Upgrade |
+| SF-09: pip-vendored msgpack, urllib3 and setuptools | Remove pip and ensurepip after hash-locked installation; no installer is needed in runtime containers | Remove unused component |
+| SF-10: old nginx / Alpine libraries | Official nginx 1.30.8 Alpine, verified digest, plus exact signed Alpine security updates | Upgrade |
+| SF-11: PostgreSQL Alpine libraries / obsolete Go runtime in gosu | Keep PostgreSQL 16 and its volume/entrypoint, patch exact library versions, replace the gosu executable with Alpine's small C su-exec implementation | Upgrade / replace helper |
+
+The replacement helper is official Alpine `su-exec=0.3-r0` from the signed v3.24 main repository (upstream ncopa/su-exec). The existing `gosu postgres ...` interface is retained. A temporary, network-isolated PostgreSQL startup verifies privilege dropping before the image is used with existing data. Base image digests remain pinned; OS package versions are explicit. No Trivy exclusions or threshold changes were added.

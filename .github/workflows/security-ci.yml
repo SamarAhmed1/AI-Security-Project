@@ -216,10 +216,10 @@ jobs:
           - { name: mcp,      build: true,  context: .,                      dockerfile: mcp_server/Dockerfile,              args: '' }
           - { name: harness,  build: true,  context: digital_bazaar_harness, dockerfile: digital_bazaar_harness/Dockerfile,  args: '' }
           - { name: frontend, build: true,  context: frontend,               dockerfile: frontend/Dockerfile,                args: '' }
-          # Third-party runtime images from docker-compose.yml. Keep in sync when they are pinned by digest.
-          - { name: db,       build: false, image: 'postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d' }
+          # PostgreSQL uses a small security-patched wrapper around its pinned official base.
+          - { name: db,       build: true,  context: .,                      dockerfile: docker/Dockerfile.db,                args: '' }
     env:
-      IMAGE: ${{ matrix.build && format('bazaar-{0}:ci', matrix.name) || matrix.image }}
+      IMAGE: bazaar-${{ matrix.name }}:ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -227,11 +227,7 @@ jobs:
       - name: Prepare report directory
         run: mkdir -p reports
       - name: Build image
-        if: matrix.build
         run: docker build ${{ matrix.args }} -f ${{ matrix.dockerfile }} -t "$IMAGE" ${{ matrix.context }}
-      - name: Pull image
-        if: ${{ !matrix.build }}
-        run: docker pull "$IMAGE"
       - name: Trivy report
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
