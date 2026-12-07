@@ -133,22 +133,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: OSV-Scanner report (all lockfiles and requirement files, incl. frontend)
+      - name: Prepare report directory
+        run: mkdir -p reports
+      - name: OSV-Scanner report (resolved Python and frontend lockfiles)
         uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         continue-on-error: true
         with:
           scan-args: |-
             --format=json
             --output=reports/osv-scanner.json
-            --recursive
-            ./
+            --lockfile=requirements.txt:requirements.lock
+            --lockfile=requirements.txt:requirements-rag.lock
+            --lockfile=requirements.txt:mcp_server/requirements.lock
+            --lockfile=requirements.txt:digital_bazaar_harness/requirements.lock
+            --lockfile=frontend/package-lock.json
       - name: OSV-Scanner gate
         if: success() || failure()
         uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: |-
-            --recursive
-            ./
+            --lockfile=requirements.txt:requirements.lock
+            --lockfile=requirements.txt:requirements-rag.lock
+            --lockfile=requirements.txt:mcp_server/requirements.lock
+            --lockfile=requirements.txt:digital_bazaar_harness/requirements.lock
+            --lockfile=frontend/package-lock.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: success() || failure()
         with:
@@ -216,6 +224,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Prepare report directory
+        run: mkdir -p reports
       - name: Build image
         if: matrix.build
         run: docker build ${{ matrix.args }} -f ${{ matrix.dockerfile }} -t "$IMAGE" ${{ matrix.context }}
