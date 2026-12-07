@@ -33,6 +33,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['prepare', 'configure', 'check'])
     args = parser.parse_args()
+    from scripts.compose_secrets import main as prepare_services
+    prepare_services()
     prepare()
     if args.action == 'prepare':
         print('Private config ready: .local/compose/openai.env (ignored by Git)')

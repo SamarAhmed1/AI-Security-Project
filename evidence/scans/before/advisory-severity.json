@@ -1,0 +1,210 @@
+{
+  "PYSEC-2026-1845": {
+    "severity": [
+      {
+        "type": "CVSS_V3",
+        "score": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:L"
+      }
+    ],
+    "database_specific": {},
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-71176"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/pytest-dev/pytest/issues/13669"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/pytest-dev/pytest/pull/14343"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/pytest-dev/pytest/commit/95d8423bd24992deea5b9df32555fa1741679e2c"
+      },
+      {
+        "type": "PACKAGE",
+        "url": "https://github.com/pytest-dev/pytes"
+      },
+      {
+        "type": "WEB",
+        "url": "https://github.com/pytest-dev/pytest/releases/tag/9.0.3"
+      },
+      {
+        "type": "WEB",
+        "url": "https://www.openwall.com/lists/oss-security/2026/01/21/5"
+      },
+      {
+        "type": "PACKAGE",
+        "url": "https://pypi.org/project/pytest"
+      },
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/advisories/GHSA-6w46-j5rx-g56g"
+      }
+    ]
+  },
+  "PYSEC-2026-2270": {
+    "severity": [
+      {
+        "type": "CVSS_V3",
+        "score": "CVSS:3.1/AV:L/AC:L/PR:L/UI:R/S:U/C:N/I:H/A:H"
+      }
+    ],
+    "database_specific": {},
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/theskumar/python-dotenv/releases/tag/v1.2.2"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/theskumar/python-dotenv/commit/790c5c02991100aa1bf41ee5330aca75edc51311"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/theskumar/python-dotenv/security/advisories/GHSA-mf9w-mj56-hr94"
+      }
+    ]
+  },
+  "PYSEC-2026-161": {
+    "severity": [],
+    "database_specific": {},
+    "references": [
+      {
+        "type": "ARTICLE",
+        "url": "https://badhost.org"
+      },
+      {
+        "type": "ARTICLE",
+        "url": "https://www.secwest.net/starlette"
+      },
+      {
+        "type": "ARTICLE",
+        "url": "https://ostif.org/disclosing-the-badhost-vulnerability-in-starlette/"
+      },
+      {
+        "type": "DETECTION",
+        "url": "https://badhost.org"
+      },
+      {
+        "type": "EVIDENCE",
+        "url": "https://github.com/Kludex/starlette/security/advisories/GHSA-86qp-5c8j-p5mr"
+      },
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/Kludex/starlette/security/advisories/GHSA-86qp-5c8j-p5mr"
+      },
+      {
+        "type": "ADVISORY",
+        "url": "https://www.x41-dsec.de/lab/advisories/x41-2026-002-starlette/"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/Kludex/starlette/commit/764dab0dcfb9033d75442d7a359645c9f94648c6"
+      }
+    ]
+  },
+  "PYSEC-2026-2281": {
+    "severity": [
+      {
+        "type": "CVSS_V3",
+        "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      }
+    ],
+    "database_specific": {},
+    "references": [
+      {
+        "type": "WEB",
+        "url": "https://access.redhat.com/security/cve/CVE-2026-48818"
+      },
+      {
+        "type": "WEB",
+        "url": "https://security.access.redhat.com/data/csaf/v2/vex/2026/cve-2026-48818.json"
+      },
+      {
+        "type": "ADVISORY",
+        "url": "https://access.redhat.com/errata/RHSA-2026:30087"
+      },
+      {
+        "type": "ADVISORY",
+        "url": "https://access.redhat.com/errata/RHSA-2026:30088"
+      },
+      {
+        "type": "ADVISORY",
+        "url": "https://access.redhat.com/errata/RHSA-2026:30089"
+      },
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/Kludex/starlette/releases/tag/1.1.0"
+      },
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/Kludex/starlette/security/advisories/GHSA-wqp7-x3pw-xc5r"
+      },
+      {
+        "type": "REPORT",
+        "url": "https://bugzilla.redhat.com/show_bug.cgi?id=2490020"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/Kludex/starlette/commit/fd53168a7767b6b55ba5af787fd88f49e33cabc5"
+      },
+      {
+        "type": "FIX",
+        "url": "https://github.com/Kludex/starlette/pull/3287"
+      }
+    ]
+  },
+  "PYSEC-2026-2280": {
+    "severity": [
+      {
+        "type": "CVSS_V3",
+        "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      }
+    ],
+    "database_specific": {},
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/Kludex/starlette/releases/tag/1.1.0"
+      },
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/Kludex/starlette/security/advisories/GHSA-x746-7m8f-x49c"
+      }
+    ]
+  },
+  "PYSEC-2026-249": {
+    "severity": [
+      {
+        "type": "CVSS_V3",
+        "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+    ],
+    "database_specific": {},
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/Kludex/starlette/security/advisories/GHSA-82w8-qh3p-5jfq"
+      }
+    ]
+  },
+  "PYSEC-2026-248": {
+    "severity": [
+      {
+        "type": "CVSS_V3",
+        "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      }
+    ],
+    "database_specific": {},
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://github.com/Kludex/starlette/security/advisories/GHSA-jp82-jpqv-5vv3"
+      }
+    ]
+  }
+}

@@ -3,48 +3,74 @@
   "specVersion": "1.6",
   "version": 1,
   "metadata": {
-    "component": {
-      "type": "application",
-      "bom-ref": "digital-bazaar",
-      "name": "digital-bazaar",
-      "description": "Maintained AI-BOM: models, datasets and MCP servers that Syft cannot detect from code. Published next to the generated SBOMs (source + images) as one CI artifact. Update this file in the same PR that changes any of these components."
-    }
+    "component": {"type": "application", "bom-ref": "digital-bazaar", "name": "digital-bazaar", "description": "Maintained AI-BOM: models, datasets and MCP servers that Syft cannot detect from code. Published next to the generated SBOMs (source + images) as one CI artifact. Update this file in the same PR that changes any of these components."}
   },
   "services": [
     {
       "bom-ref": "service-openai-responses",
-      "provider": { "name": "OpenAI" },
+      "provider": {"name": "OpenAI"},
       "name": "OpenAI Responses API",
       "version": "v1",
       "endpoints": ["https://api.openai.com/v1/responses"],
       "authenticated": true,
       "x-trust-boundary": true,
-      "description": "Optional hosted GPT agent, separate tool-less C-32 extraction and low-detail seller-photo vision. Provider-managed weights; no downloadable artifact digest. Backend retains pricing and authorization enforcement.",
+      "description": "Default hosted GPT agent, separate tool-less C-32 extraction and low-detail seller-photo vision. Provider-managed weights; no downloadable artifact digest. Backend retains pricing and authorization enforcement.",
       "properties": [
-        { "name": "model:default", "value": "gpt-6-luna" },
-        { "name": "model:versioning", "value": "Provider-managed model alias; evaluate changes before rollout" },
-        { "name": "request:store", "value": "false" }
+        {"name": "model:default", "value": "gpt-6-luna"},
+        {"name": "model:versioning", "value": "Provider-managed model alias; evaluate changes before rollout"},
+        {"name": "request:store", "value": "false"}
       ]
     }
   ],
   "components": [
     {
       "type": "machine-learning-model",
+      "bom-ref": "model-gpt-6-luna",
+      "name": "gpt-6-luna",
+      "version": "gpt-6-luna",
+      "supplier": {"name": "OpenAI"},
+      "description": "Default hosted Responses API model: negotiation agent with tools, separate C-32 extractor without tools, seller-photo vision without tools. No downloadable model weights or published dated snapshot.",
+      "properties": [
+        {"name": "deployment", "value": "hosted"},
+        {"name": "pin:exception", "value": "HOSTED-001"},
+        {"name": "request:store", "value": "false"},
+        {"name": "reasoning:effort", "value": "low"},
+        {"name": "used-in", "value": "harness agent; backend C-32 extraction; seller-photo vision"}
+      ],
+      "externalReferences": [
+        {"type": "documentation", "url": "https://developers.openai.com/api/docs/models/gpt-6-luna"}
+      ]
+    },
+    {
+      "type": "machine-learning-model",
       "bom-ref": "model-qwen3-8b",
       "group": "ollama/library",
       "name": "qwen3",
       "version": "8b",
-      "description": "Generation model, served locally by Ollama (open-weight, no hosted API). Used twice with different authority: (1) the seller agent, with 7 MCP tools; (2) the C-32 quarantined extractor, with no tools and a JSON-schema reply only (Dual-LLM, R8). Pulled by tag; Ollama image ID 500a1f067a9f observed on the lab PC on 2026-12-05.",
-      "supplier": { "name": "Alibaba Cloud (Qwen team), distributed via registry.ollama.ai" },
-      "licenses": [ { "license": { "id": "Apache-2.0" } } ],
-      "hashes": [],
-      "properties": [
-        { "name": "pin:status", "value": "TODO: record full manifest digest (sha256) and pull/verify by digest" },
-        { "name": "observed:ollama-id", "value": "500a1f067a9f" },
-        { "name": "used-in", "value": "ollama container; harness -> Ollama /api/chat (agent, tools); backend RAG ingestion -> Ollama /api/chat (C-32 extractor, no tools)" },
-        { "name": "format", "value": "GGUF (non-executable weights)" }
+      "description": "Optional native/offline mode, not used by the default GPT Docker deployment. Generation model, served locally by Ollama (open-weight, no hosted API). Used twice with different authority: (1) the seller agent, with 7 MCP tools; (2) the C-32 quarantined extractor, with no tools and a JSON-schema reply only (Dual-LLM, R8). Pulled by tag; Ollama image ID 500a1f067a9f observed on the lab PC on 2026-12-05.",
+      "supplier": {"name": "Alibaba Cloud (Qwen team), distributed via registry.ollama.ai"},
+      "licenses": [
+        {
+          "license": {"id": "Apache-2.0"}
+        }
       ],
-      "modelCard": { "modelParameters": { "task": "text-generation", "architectureFamily": "qwen3" } }
+      "hashes": [
+        {"alg": "SHA-256", "content": "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"}
+      ],
+      "properties": [
+        {"name": "observed:ollama-id", "value": "500a1f067a9f"},
+        {"name": "used-in", "value": "ollama container; harness -> Ollama /api/chat (agent, tools); backend RAG ingestion -> Ollama /api/chat (C-32 extractor, no tools)"},
+        {"name": "format", "value": "GGUF (non-executable weights)"},
+        {"name": "deployment", "value": "optional-offline"},
+        {"name": "hash-of", "value": "Ollama registry manifest"},
+        {"name": "pin:verified-on", "value": "2026-12-07"}
+      ],
+      "modelCard": {
+        "modelParameters": {"task": "text-generation", "architectureFamily": "qwen3"}
+      },
+      "externalReferences": [
+        {"type": "distribution", "url": "https://registry.ollama.ai/v2/library/qwen3/manifests/8b"}
+      ]
     },
     {
       "type": "machine-learning-model",
@@ -52,13 +78,24 @@
       "group": "ollama/library",
       "name": "qwen3",
       "version": "1.7b",
-      "description": "Optional fallback generation model for machines without a GPU (OLLAMA_MODEL=qwen3:1.7b).",
-      "supplier": { "name": "Alibaba Cloud (Qwen team), distributed via registry.ollama.ai" },
-      "licenses": [ { "license": { "id": "Apache-2.0" } } ],
-      "hashes": [],
+      "description": "Optional native/offline mode, not used by the default GPT Docker deployment. Optional fallback generation model for machines without a GPU (OLLAMA_MODEL=qwen3:1.7b).",
+      "supplier": {"name": "Alibaba Cloud (Qwen team), distributed via registry.ollama.ai"},
+      "licenses": [
+        {
+          "license": {"id": "Apache-2.0"}
+        }
+      ],
+      "hashes": [
+        {"alg": "SHA-256", "content": "8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7"}
+      ],
       "properties": [
-        { "name": "pin:status", "value": "TODO: record manifest digest, or remove if not used in the demo" },
-        { "name": "format", "value": "GGUF (non-executable weights)" }
+        {"name": "format", "value": "GGUF (non-executable weights)"},
+        {"name": "deployment", "value": "optional-offline"},
+        {"name": "hash-of", "value": "Ollama registry manifest"},
+        {"name": "pin:verified-on", "value": "2026-12-07"}
+      ],
+      "externalReferences": [
+        {"type": "distribution", "url": "https://registry.ollama.ai/v2/library/qwen3/manifests/1.7b"}
       ]
     },
     {
@@ -66,15 +103,26 @@
       "bom-ref": "model-all-minilm-l6-v2",
       "group": "sentence-transformers",
       "name": "all-MiniLM-L6-v2",
-      "version": "",
-      "description": "Optional RAG embedding model (RAG_EMBEDDER=minilm). Loader enforces safetensors only, a 40-char revision and the weights' SHA-256 (app/rag/embeddings.py). Default embedder is hash-v1-384.",
-      "supplier": { "name": "sentence-transformers, via huggingface.co" },
-      "licenses": [ { "license": { "id": "Apache-2.0" } } ],
-      "hashes": [],
+      "version": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "description": "Optional native/offline mode, not used by the default GPT Docker deployment. Optional RAG embedding model (RAG_EMBEDDER=minilm). Loader enforces safetensors only, a 40-char revision and the weights' SHA-256 (app/rag/embeddings.py). Default embedder is hash-v1-384.",
+      "supplier": {"name": "sentence-transformers, via huggingface.co"},
+      "licenses": [
+        {
+          "license": {"id": "Apache-2.0"}
+        }
+      ],
+      "hashes": [
+        {"alg": "SHA-256", "content": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db"}
+      ],
       "properties": [
-        { "name": "pin:status", "value": "TODO: set RAG_MINILM_REVISION (commit) and RAG_MINILM_SHA256 (model.safetensors)" },
-        { "name": "format", "value": "safetensors only" },
-        { "name": "used-in", "value": "backend RAG pipeline (only when RAG_EMBEDDER=minilm)" }
+        {"name": "format", "value": "safetensors only"},
+        {"name": "used-in", "value": "backend RAG pipeline (only when RAG_EMBEDDER=minilm)"},
+        {"name": "deployment", "value": "optional-offline"},
+        {"name": "hash-of", "value": "model.safetensors (HF LFS metadata)"},
+        {"name": "pin:verified-on", "value": "2026-12-07"}
+      ],
+      "externalReferences": [
+        {"type": "distribution", "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41"}
       ]
     },
     {
@@ -83,7 +131,7 @@
       "name": "hash-v1-384",
       "version": "1",
       "description": "Default deterministic lexical embedder written in-house (app/rag/embeddings.py). No weights.",
-      "supplier": { "name": "Digital Bazaar team" }
+      "supplier": {"name": "Digital Bazaar team"}
     },
     {
       "type": "library",
@@ -91,10 +139,10 @@
       "name": "OpenAIVision",
       "version": "1",
       "description": "GPT-mode seller-photo adapter (app/rag/vision.py), default model gpt-6-luna through service-openai-responses. No downloaded weights; image detail low, no tools, store=false, at most 300 output tokens. Descriptions pass C-29 and C-32 before agent use. Offline mode retains MockVision.",
-      "supplier": { "name": "Digital Bazaar team" },
+      "supplier": {"name": "Digital Bazaar team"},
       "properties": [
-        { "name": "model:default", "value": "gpt-6-luna" },
-        { "name": "service:bom-ref", "value": "service-openai-responses" }
+        {"name": "model:default", "value": "gpt-6-luna"},
+        {"name": "service:bom-ref", "value": "service-openai-responses"}
       ]
     },
     {
@@ -103,8 +151,10 @@
       "name": "digital-bazaar-seed-data",
       "version": "1",
       "description": "Synthetic seed data generated in code: users, listings, seller rules (app/seed.py) and RAG listing text, 3 marketplace policies and the benign canary listing CANARY-T07 (app/rag/demo_seed.py). No real personal data.",
-      "supplier": { "name": "Digital Bazaar team" },
-      "data": [ { "type": "dataset", "name": "seed + demo_seed", "classification": "synthetic" } ]
+      "supplier": {"name": "Digital Bazaar team"},
+      "data": [
+        {"type": "dataset", "name": "seed + demo_seed", "classification": "synthetic"}
+      ]
     },
     {
       "type": "application",
@@ -112,9 +162,13 @@
       "name": "digital-bazaar-mcp-server",
       "version": "integration",
       "description": "Team-run MCP server (mcp_server/), streamable HTTP. Tool descriptions pinned by manifest SHA-256 (mcp_server/tool_manifest.lock), checked at startup.",
-      "supplier": { "name": "Digital Bazaar team" },
-      "hashes": [ { "alg": "SHA-256", "content": "dcb94780c9e83bd47e18fcce1925f35e7b8e2bec73994cb4dcab95a4b4c1358d" } ],
-      "properties": [ { "name": "hash-of", "value": "tool manifest (descriptions + schemas)" } ]
+      "supplier": {"name": "Digital Bazaar team"},
+      "hashes": [
+        {"alg": "SHA-256", "content": "dcb94780c9e83bd47e18fcce1925f35e7b8e2bec73994cb4dcab95a4b4c1358d"}
+      ],
+      "properties": [
+        {"name": "hash-of", "value": "tool manifest (descriptions + schemas)"}
+      ]
     }
   ]
 }

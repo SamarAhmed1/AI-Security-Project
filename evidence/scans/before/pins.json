@@ -1,0 +1,67 @@
+[
+  {
+    "check": "PIN-IMG",
+    "where": "digital_bazaar_harness/Dockerfile:2",
+    "message": "base image not pinned by digest: python:3.13-slim"
+  },
+  {
+    "check": "PIN-IMG",
+    "where": "Dockerfile:3",
+    "message": "base image not pinned by digest: python:3.13-slim"
+  },
+  {
+    "check": "PIN-IMG",
+    "where": "frontend/Dockerfile:4",
+    "message": "base image not pinned by digest: node:22-slim"
+  },
+  {
+    "check": "PIN-IMG",
+    "where": "frontend/Dockerfile:11",
+    "message": "base image not pinned by digest: nginx:1.27-alpine"
+  },
+  {
+    "check": "PIN-IMG",
+    "where": "mcp_server/Dockerfile:5",
+    "message": "base image not pinned by digest: python:3.13-slim"
+  },
+  {
+    "check": "PIN-IMG",
+    "where": "docker-compose.yml:16",
+    "message": "compose image not pinned by digest: postgres:16-alpine"
+  },
+  {
+    "check": "PIN-IMG",
+    "where": "docker-compose.yml:86",
+    "message": "compose image not pinned by digest: ollama/ollama:latest"
+  },
+  {
+    "check": "PIN-IMG",
+    "where": "docker-compose.yml:97",
+    "message": "compose image not pinned by digest: ollama/ollama:latest"
+  },
+  {
+    "check": "PIN-IMG",
+    "where": "digital_bazaar_harness/compose.agent.yml:7",
+    "message": "build arg image not pinned by digest: ${PYTHON_IMAGE:?set"
+  },
+  {
+    "check": "PIN-IMG",
+    "where": "digital_bazaar_harness/compose.agent.yml:21",
+    "message": "compose image not pinned by digest: ${OLLAMA_IMAGE:?set"
+  },
+  {
+    "check": "PIN-MODEL",
+    "where": "sbom/ai-bom.cdx.json:model-qwen3-8b",
+    "message": "model qwen3 has no exact version + SHA-256"
+  },
+  {
+    "check": "PIN-MODEL",
+    "where": "sbom/ai-bom.cdx.json:model-qwen3-1.7b",
+    "message": "model qwen3 has no exact version + SHA-256"
+  },
+  {
+    "check": "PIN-MODEL",
+    "where": "sbom/ai-bom.cdx.json:model-all-minilm-l6-v2",
+    "message": "model all-MiniLM-L6-v2 has no exact version + SHA-256"
+  }
+]

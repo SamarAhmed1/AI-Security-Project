@@ -1,6 +1,6 @@
 # Backend API (FastAPI). Build from the repo root:  docker compose build backend
 # Digest pin: run scripts/pin_images.py on a machine with Docker.
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 RUN useradd --create-home --uid 10001 app
 WORKDIR /app
 # Hash-locked installs (R11, Part B3): every package and every transitive dependency is pinned to

@@ -1,6 +1,6 @@
 # Digital Bazaar — agent harness
 
-Reference implementation of M1 sections 2.2, 8 and 9.3. Python 3.11+. The loop itself uses only the standard library. No database access. The supplied MCP adapter requires the Python MCP SDK (not installed or live-tested here).
+Reference implementation of M1 sections 2.2, 8 and 9.3. Python 3.11+. The loop itself uses only the standard library. No database access. The MCP adapter uses the hash-locked Python MCP SDK. The integrated stack defaults to the OpenAI Responses API; native Ollama requires explicit configuration.
 
 ## Run unit tests
 
@@ -32,7 +32,7 @@ Tool schemas in `harness.py` are proposed contracts, not taken verbatim from M1 
 
 ## Docker
 
-`compose.agent.yml` is a merge fragment, not a complete marketplace deployment. Backend and MCP must join the private network. Provision and verify Ollama model weights offline in the external `ollama_models` volume before launch. Set reviewed `PYTHON_IMAGE`, `OLLAMA_IMAGE` digests, `OLLAMA_MODEL` tag mapped to verified manifest, and service secrets. No model or harness host port is published. After dependency admission, use your team's lock tool (e.g. pip-tools with `--generate-hashes`) to produce `requirements.lock` from `requirements.in`, then review and scan it. The Docker build intentionally requires that lockfile and a pinned base image; no fabricated hashes supplied. Merge with existing Compose file, adjusting build paths and service URLs. Model API and MCP transport compatibility must be verified in your environment.
+The integrated GPT deployment is defined in the repository root `docker-compose.yml`. See the root README for setup; `MODEL_PROVIDER=ollama` is an explicit native/offline option.
 
 ## Controls and limitations
 

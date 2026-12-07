@@ -1,0 +1,14 @@
+{
+  "baseline_commit": "860a0883230b2232d7e6f32eb9f22722623748b1",
+  "verified_at_utc": "2026-12-07T01:47:59.084669+00:00",
+  "pip_audit_version": "2.10.1",
+  "lock_generation": "pip-tools 7.7.0, Linux Python 3.13",
+  "after_lock_sha256": {
+    "requirements.lock": "24d52dc2568603dae510394480ea74f51732468019c685c94c4ff660336347f2",
+    "requirements-rag.lock": "91f7a53bd7ac25e9ce4b5cd3253843841f651e3b45e239a0b437722a3dee0d02",
+    "mcp_server/requirements.lock": "0198386ab4ae5a81673a252881efb1f5ca1cc3705d75e2bc55fe72f80e12186e",
+    "digital_bazaar_harness/requirements.lock": "f548e9ff7ce8069427292051e3d40e632d46693d9c238fb38e6e84e667f598a5"
+  },
+  "remote_ci": "pending; no push authorized",
+  "hosted_model_exception": "HOSTED-001 (explicit owner approval; expires 2027-01-07)"
+}

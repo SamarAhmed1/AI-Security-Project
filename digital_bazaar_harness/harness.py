@@ -439,7 +439,8 @@ class Harness:
             if not isinstance(fn,dict): fn={}
             name,args=fn.get('name'),fn.get('arguments')
             safe_name=name if isinstance(name,str) and name in TOOLS else 'unknown'
-            self.backend.audit(scope,{'call_id':call_id,'tool':safe_name,'status':'requested','manifest':manifest})
+            self.backend.audit(scope,{'call_id':call_id,'tool':safe_name,'status':'requested','manifest':manifest,
+                                      'model':getattr(self.model,'model',None)})
             try:
                 state=self._state(scope)
                 if not isinstance(name,str) or name not in allowed or name not in STEPS[state['step']] or name not in state['allowed_tools']: raise ValueError('not allowed')

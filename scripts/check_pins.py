@@ -6,7 +6,7 @@ Fails when something we build or run is not pinned to an immutable reference:
   PIN-ACT    GitHub Action not pinned to a full 40-character commit SHA
   PIN-REQ    Python requirement not pinned with == (or URL/VCS dependency)
   PIN-HASH   Python requirements file installed in an image without --hash entries
-  PIN-MODEL  Model in the AI-BOM without an exact version and SHA-256
+  PIN-MODEL  Offline model missing version/hash; hosted model missing snapshot or approved exception
 
 Usage: python scripts/check_pins.py [--json reports/pins.json]
 Exit code 1 if any finding, so CI turns red until the finding is remediated.
@@ -15,6 +15,7 @@ import argparse
 import json
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -125,6 +126,26 @@ def check_ai_bom(findings):
     bom = json.loads(path.read_text(encoding='utf-8'))
     for component in bom.get('components', []):
         if component.get('type') != 'machine-learning-model':
+            continue
+        properties = {p['name']: p['value'] for p in component.get('properties', [])}
+        if properties.get('deployment') == 'hosted':
+            version = component.get('version', '')
+            if re.fullmatch(r'.+-\d{4}-\d{2}-\d{2}', version):
+                continue
+            exception_path = ROOT / 'sbom' / 'model-pin-exceptions.json'
+            exceptions = json.loads(exception_path.read_text()) if exception_path.exists() else []
+            approved = any(e.get('id') == properties.get('pin:exception')
+                and e.get('component') == component.get('bom-ref')
+                and e.get('version') == version
+                and e.get('provider') == component.get('supplier', {}).get('name')
+                and e.get('reason') and e.get('source', '').startswith('https://developers.openai.com/')
+                and e.get('approved_by') and date.fromisoformat(e['review_by']) >= date.today()
+                for e in exceptions)
+            if not approved:
+                findings.append(('PIN-MODEL', f"sbom/ai-bom.cdx.json:{component.get('bom-ref')}",
+                                 'hosted model needs a dated snapshot or an exact, unexpired approved exception'))
+            else:
+                print(f"PIN-EXEMPT {component['bom-ref']}: {properties['pin:exception']} (documented hosted alias; not immutable)")
             continue
         hashes = [h.get('content', '') for h in component.get('hashes', [])]
         if not component.get('version') or not any(re.fullmatch(r'[0-9a-f]{64}', h) for h in hashes):

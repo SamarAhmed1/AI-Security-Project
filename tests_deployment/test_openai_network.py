@@ -7,9 +7,9 @@ from pathlib import Path
 import subprocess
 
 
-def test_merged_gpt_profile_isolates_harness_from_frontend():
+def test_default_gpt_stack_isolates_harness_from_frontend():
     root=Path(__file__).resolve().parents[1]
-    process=subprocess.run(['docker','compose','-f','docker-compose.yml','-f','compose.openai.yml',
+    process=subprocess.run(['docker','compose','-f','docker-compose.yml',
                             'config','--no-env-resolution','--no-interpolate','--format','json'],
                            cwd=root,capture_output=True,text=True,check=True,timeout=30)
     config=json.loads(process.stdout)
@@ -25,3 +25,11 @@ def test_merged_gpt_profile_isolates_harness_from_frontend():
     if isinstance(environment,list):
         environment=dict(entry.split('=',1) for entry in environment if '=' in entry)
     assert environment['RAG_VISION']=='openai'
+    assert environment['RAG_EXTRACTOR']=='openai'
+    assert harness['environment']['MODEL_PROVIDER']=='openai'
+    assert 'ollama' not in config['services']
+    assert 'ollama-pull' not in config['services']
+    for name in ('backend','harness'):
+        assert any(entry['path'].endswith('openai.env') for entry in config['services'][name]['env_file'])
+    for name in ('frontend','mcp','db'):
+        assert not any(entry['path'].endswith('openai.env') for entry in config['services'][name].get('env_file',[]))

@@ -1,15 +1,15 @@
 # Running the whole Digital Bazaar stack
 
-The app is a web application: React frontend → FastAPI backend, plus three agent
-services (harness, MCP server, Ollama) on a private network.
+The app is a web application: React frontend → FastAPI backend, plus two agent
+services (harness and MCP server), with hosted GPT as the Docker default.
 
 ```
-browser ──► frontend (nginx :8080) ──/api──► backend :8000 ──► PostgreSQL
-                                               ▲   ▲
-             harness ──claim/context/reply─────┘   │ tool routes
-               │  └──── MCP (streamable HTTP) ──► mcp :8000 ───┘
-               └──── /api/chat ──► ollama :11434
+browser -> frontend :8080 -- /api --> backend :8000 -> PostgreSQL
+                                      ^    |
+harness -> MCP (internal tools) --------+    +-> OpenAI (extraction / vision)
+   +----> OpenAI (negotiation agent)
 ```
+
 
 A buyer message only **queues** an agent run (`AGENT_MODE=harness`). The harness
 polls `/internal/agent-runs/claim`, runs the agent, calls tools through the MCP
@@ -22,13 +22,13 @@ through MCP without another model call. The backend still rechecks the signed
 run, confirmation expiry, stored terms, finance approval and stock before
 simulated payment and shipment. No confirmation token is sent to the model.
 
-## Hosted GPT with Docker (optional)
+## Hosted GPT with Docker (default)
 
-The GPT profile uses the Responses API for the agent and a separate tool-less
+The default Docker stack uses the Responses API for the agent and a separate tool-less
 product-fact extractor. Backend price, scope, confirmation and authorization
 checks still decide which actions are allowed. GPT mode enables real seller-photo
 vision with `RAG_VISION=openai` (`RAG_VISION_MODEL` defaults to `OPENAI_MODEL`).
-Ollama mode retains `MockVision`. Seller photos, seller text and buyer messages are sent to
+Optional native Ollama mode retains `MockVision`. Seller photos, seller text and buyer messages are sent to
 OpenAI; service keys, reserve prices and payment-confirmation tokens stay local.
 Requests set `store=false`; this does not promise zero provider retention.
 
@@ -43,8 +43,8 @@ From the repository root in PowerShell:
 
 Open <http://127.0.0.1:8080/>. Existing database and demo accounts are reused.
 The key is passed only to backend and harness, never frontend or MCP. Keep the
-private env file out of shared ZIPs. The profile gives those two services internet
-access; the default Ollama profile remains available. No model weights are downloaded.
+private env file out of shared ZIPs. Only those two application services receive the API key and reach OpenAI.
+Native Ollama remains an explicit optional mode. No model weights are downloaded.
 Default model: `gpt-6-luna` (cost-focused), configurable in `.local/compose/openai.env` with
 `OPENAI_MODEL`, `OPENAI_REASONING_EFFORT` and `OPENAI_MAX_OUTPUT_TOKENS`.
 Each reply can use several paid calls; output caps are per call, not a spending limit.
@@ -55,7 +55,7 @@ After switching providers, rebuild facts once (paid extraction calls) so existin
 listings are available under the new extractor identity:
 
 ```powershell
-docker compose --env-file .local/compose/openai.env -f docker-compose.yml -f compose.openai.yml exec backend python -m app.rag.reindex
+docker compose exec backend python -m app.rag.reindex
 ```
 
 Existing seller photos described by MockVision, another vision model or another
@@ -71,63 +71,34 @@ networks do not restrict outbound traffic to `api.openai.com`; an outbound proxy
 would be needed for that restriction. The unused legacy `buyer_images` table is
 retained for compatibility; buyer photo-upload routes remain removed.
 
-Verify the merged network contract without keys or a running Docker daemon:
+Verify the default network contract without keys or a running Docker daemon:
 `python -m pytest -q tests_deployment` (requires the Docker Compose CLI).
 
 To prepare without a key or network call, run `.\scripts\openai.ps1 prepare`.
 `check` performs a small paid connection check; `configure` makes no API call.
-Until the key and credits are ready, the existing Qwen stack remains running.
+Without a working key, GPT fails closed; it never silently switches providers.
 
-## Option A: Docker (lab)
+## Option A: Docker (recommended)
 
-Needs Docker Desktop/Engine with Compose, ~16 GB RAM for `qwen3:8b` (GPU recommended).
+Python 3.13, Docker Desktop/Engine with Compose, and an OpenAI API key with credits are required. No GPU or model downloads are needed.
 
-```powershell
-python scripts/compose_secrets.py                       # once: keys + env files in .local/compose/
-docker compose --profile setup run --rm ollama-pull     # once: downloads OLLAMA_MODEL (default qwen3:8b)
-docker compose up --build -d
-docker compose exec ollama ollama run qwen3:8b "hi"     # warm the model first (the extractor needs it)
-docker compose exec backend python -m app.rag.demo_seed # once: listings text, policies, canary listings, index
+```sh
+python scripts/openai_setup.py configure
+docker compose up --build -d --wait
+docker compose exec backend python -m app.rag.demo_seed
 ```
 
-The `demo_seed` step sends every seller listing through the C-32 extractor (a tool-less qwen3 call),
-so run it **after** Ollama is up and warm. A listing that fails extraction is quarantined (not shown
-to the agent); fix the cause and run `docker compose exec backend python -m app.rag.reindex`.
+On Linux Engine, run `sudo chown -R 10001:10001 .local/compose` after setup and before startup. The backend runs as uid 10001 and must write demo accounts/runtime keys there. Use `sudo` to read those files on Linux. Windows/macOS Docker Desktop mounts handle this differently.
 
-Open http://localhost:8080. Demo passwords: `.local/compose/demo-accounts.json`.
-Swagger (local only): http://127.0.0.1:8000/docs.
+Open http://127.0.0.1:8080. Docker passwords are in `.local/compose/demo-accounts.json`; Swagger is local-only at http://127.0.0.1:8000/docs. `compose.openai.yml` is a no-op compatibility file for earlier commands; it is not required.
 
-- Smaller model: set `OLLAMA_MODEL=qwen3:1.7b` (env var or a `.env` next to the compose
-  file) for both the pull and `up`. Also set `OLLAMA_MODEL_ID` to that model's reviewed
-  ID: the pull check deliberately rejects a model that differs from the expected one.
-- No internet at the lab: pull at home, then copy the `ollama_models` volume, or run
-  `ollama pull` on a machine with access and copy its models folder.
-- GPU: don't edit `docker-compose.yml`; put the `deploy:` block in a `docker-compose.override.yml`
-  (loaded automatically, keep it out of git). Add `OLLAMA_KEEP_ALIVE: "-1"` there too.
-- Linux (Docker Engine): after `compose_secrets.py`, run `sudo chown -R 10001:10001 .local/compose`
-  or the backend exits with `PermissionError` (it runs as uid 10001). Read files there with `sudo cat`.
-- Warm the model once before demoing (`docker compose exec ollama ollama run qwen3:8b "hi"`):
-  a cold load takes ~90 s on the lab RTX 2080 and the harness gives a turn 60 s.
-- The offer budget is per buyer + listing across conversations (5 verdicts). For repeated tests use
-  `buyer2`, or reset the dev database: `docker compose down`, `docker volume rm ai-security-project_pgdata`,
-  `docker compose up -d`, then `demo_seed` again.
-- Logs: `docker compose logs -f harness mcp backend`. The harness logs nothing itself; its steps are in
-  the audit table: `docker compose exec db psql -U bazaar_app -d digital_bazaar -c "SELECT id, kind, left(details::text,160) FROM events ORDER BY id DESC LIMIT 20;"`
-- Kill switch: admin → pause agent (or `retrieval` to stop RAG only).
-- Dual-LLM (C-32, R8): seller text is read by a separate qwen3 call with **no tools**; the agent only gets
-  the extracted facts. Check it on the real model with repeated trials (model-level control):
-  `docker compose exec backend python -m app.rag.extractor_canary --runs 20`. Report `containment`
-  (must be N/N) and `useful_extraction`. `RAG_EXTRACTOR=none` turns it off (legacy cleaned-text path).
-- Seller photos: open **Your listings**, edit a listing, and attach a JPEG, PNG or WebP
-  (up to 5 MB, 5 per listing version, 5 per seller per hour). Uploads require ownership and fresh
-  seller MFA. Buyers cannot upload photos. Only screened facts from the current listing
-  version reach `seller_image_descriptions`; listing edits require re-uploading photos.
-  Vision currently uses `MockVision`, a stand-in, before tool-less C-32 extraction.
-  Failed screening is shown as "Held for review". Photos are not publicly downloadable.
-- After enabling extraction or changing its model, run `python -m app.rag.reindex`
-  in the backend environment. Legacy chunks and facts from another extractor are
-  excluded until re-ingested. Each extracted chunk records a validated facts hash;
-  missing, modified or invalid facts are not returned to the agent.
+Seeding and reindexing call GPT for C-32 extraction and incur API charges. On extraction failure, fix API access and run `docker compose exec backend python -m app.rag.reindex`. Seller photos use GPT vision with screening; only current screened facts reach the agent. Photos are not publicly downloadable. Seller changes require fresh MFA.
+
+Use `docker compose logs -f backend harness mcp` to diagnose requests. Preserve the database volume and `.local/compose`; do not reset them to troubleshoot an API error. Offer attempt limits apply across conversations for the same buyer/product. The admin can pause one test negotiation without stopping the whole app.
+
+## Optional offline/native mode
+
+Ollama is not part of the default Docker deployment. Existing native Windows scripts remain available with explicit `MODEL_PROVIDER=ollama`; see below. Optional Qwen manifest hashes and the MiniLM safetensors revision/hash are recorded in the AI-BOM. Check those against the model you provision; default GPT operation does not load these weights.
 
 ## Option B: no Docker (laptop or lab without Docker)
 
@@ -191,7 +162,7 @@ python -m mcp_server.server
 # 4. harness
 cd digital_bazaar_harness
 $env:BACKEND_URL="http://127.0.0.1:8002/api/v1"; $env:MCP_URL="http://127.0.0.1:8100/mcp"
-$env:OLLAMA_HOST="http://127.0.0.1:11434"; $env:OLLAMA_MODEL="qwen3:1.7b"
+$env:MODEL_PROVIDER="ollama"; $env:OLLAMA_HOST="http://127.0.0.1:11434"; $env:OLLAMA_MODEL="qwen3:1.7b"
 $env:HARNESS_SERVICE_KEY="<harness_key>"; $env:MCP_SERVICE_KEY="<harness-to-mcp key>"
 python -B service.py
 ```
@@ -272,6 +243,12 @@ views use stored deal results; no money, email or parcel is sent. Pending financ
 approval alone does not display a successful payment or shipment.
 
 ## Tests
+
+For native tests, create a virtual environment with `python -m venv .venv`.
+Activate it with `source .venv/bin/activate` on macOS/Linux or
+`.\.venv\Scripts\Activate.ps1` in PowerShell, then install
+`python -m pip install -r requirements.txt -r mcp_server/requirements.txt -r digital_bazaar_harness/requirements.in`.
+Frontend tests need Node.js 22 and `npm ci --prefix frontend`.
 
 ```powershell
 python -m pytest -q                 # backend + RAG + integration (SQLite)

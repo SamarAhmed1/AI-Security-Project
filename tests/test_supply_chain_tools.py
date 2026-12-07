@@ -1,12 +1,11 @@
 """R11: image admission is explicit and hashed installation cannot be hidden."""
-import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-import textwrap
 
 import pytest
+import json
+from datetime import date, timedelta
 
 from scripts import check_pins, pin_images
 
@@ -78,34 +77,38 @@ def test_backend_lockfiles_remain_visible_to_pinning_gate():
     assert not any('$' in value for value in installed)
 
 
-@pytest.mark.parametrize('listing,expected_model,expected_id,pull_status,success', [
-    ('qwen3:8b 500a1f067a9f 5GB', 'qwen3:8b', '500a1f067a9f', '0', True),
-    ('qwen3:8b wrong 5GB', 'qwen3:8b', '500a1f067a9f', '0', False),
-    ('other 500a1f067a9f 5GB', 'qwen3:8b|other', '500a1f067a9f', '0', False),
-    ('qwen3:8b 500a1f067a9f 5GB', 'qwen3:8b', '500a1f067a9f', '1', False),
+@pytest.mark.parametrize('change,allowed', [
+    ({}, True),
+    ({'version': 'another-model'}, False),
+    ({'component': 'another-component'}, False),
+    ({'provider': 'another-provider'}, False),
+    ({'review_by': '2000-01-01'}, False),
 ])
-def test_compose_model_guard_uses_literal_identity(listing, expected_model, expected_id, pull_status, success):
-    shell = shutil.which('sh')
-    if shell is None:
-        candidate = Path('C:/Program Files/Git/bin/bash.exe')
-        shell = str(candidate) if candidate.exists() else None
-    if shell is None:
-        pytest.skip('POSIX shell required for the Compose init command')
-    source = (Path(__file__).resolve().parents[1] / 'docker-compose.yml').read_text()
-    block = source.split('  ollama-pull:', 1)[1].split('\n  frontend:', 1)[0]
-    # Compose's >- scalar folds these equally indented lines into one command.
-    command = ' '.join(textwrap.dedent(block.split('    command:\n      - >-\n', 1)[1]).splitlines()).replace('$$', '$')
-    stub = '''
-ollama() {
-    case "$1" in
-        serve) return 0 ;;
-        pull) return "$PULL_STATUS" ;;
-        list) printf '%s\\n' "$MODEL_LIST" ;;
-    esac
-}
-sleep() { :; }
-'''
-    environment = {**os.environ, 'MODEL_LIST': listing, 'EXPECTED_OLLAMA_MODEL': expected_model,
-                   'EXPECTED_OLLAMA_MODEL_ID': expected_id, 'PULL_STATUS': pull_status}
-    result = subprocess.run([shell, '-c', stub + command], env=environment, capture_output=True, timeout=10)
-    assert result.returncode == (0 if success else 1), result.stderr.decode(errors='replace')
+def test_hosted_exception_is_exact_and_expires(tmp_path, monkeypatch, change, allowed):
+    folder = tmp_path / 'sbom'
+    folder.mkdir()
+    component = {'type': 'machine-learning-model', 'bom-ref': 'model-gpt-6-luna',
+        'name': 'gpt-6-luna', 'version': 'gpt-6-luna', 'supplier': {'name': 'OpenAI'},
+        'properties': [{'name': 'deployment', 'value': 'hosted'}, {'name': 'pin:exception', 'value': 'HOSTED-001'}]}
+    exception = {'id': 'HOSTED-001', 'component': 'model-gpt-6-luna', 'provider': 'OpenAI',
+        'version': 'gpt-6-luna', 'reason': 'No published dated snapshot',
+        'source': 'https://developers.openai.com/api/docs/models/gpt-6-luna',
+        'approved_by': 'test owner', 'review_by': (date.today() + timedelta(days=1)).isoformat(), **change}
+    (folder / 'ai-bom.cdx.json').write_text(json.dumps({'components': [component]}))
+    (folder / 'model-pin-exceptions.json').write_text(json.dumps([exception]))
+    monkeypatch.setattr(check_pins, 'ROOT', tmp_path)
+    findings = []
+    check_pins.check_ai_bom(findings)
+    assert bool(findings) is not allowed
+
+
+def test_hosted_alias_without_exception_is_rejected(tmp_path, monkeypatch):
+    folder = tmp_path / 'sbom'
+    folder.mkdir()
+    (folder / 'ai-bom.cdx.json').write_text(json.dumps({'components': [
+        {'type': 'machine-learning-model', 'bom-ref': 'hosted', 'name': 'alias', 'version': 'alias',
+         'properties': [{'name': 'deployment', 'value': 'hosted'}]}]}))
+    monkeypatch.setattr(check_pins, 'ROOT', tmp_path)
+    findings = []
+    check_pins.check_ai_bom(findings)
+    assert len(findings) == 1

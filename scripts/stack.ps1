@@ -121,7 +121,7 @@ try {
     }
     Start-ServiceProcess 'harness' $python @('-B','service.py') (Join-Path $projectRoot 'digital_bazaar_harness') @{
         BACKEND_URL='http://127.0.0.1:8002/api/v1'; MCP_URL='http://127.0.0.1:8100/mcp'
-        OLLAMA_HOST='http://127.0.0.1:11434'; OLLAMA_MODEL=$Model; HARNESS_MODE='poll'
+        MODEL_PROVIDER='ollama'; OLLAMA_HOST='http://127.0.0.1:11434'; OLLAMA_MODEL=$Model; HARNESS_MODE='poll'
         HARNESS_SERVICE_KEY=$keys.harness_key; MCP_SERVICE_KEY=$linkKey
         HARNESS_HOST='127.0.0.1'; HARNESS_PORT='8081'
     }

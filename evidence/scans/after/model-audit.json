@@ -1,0 +1,6 @@
+{
+  "negotiation_id": 37,
+  "event_id": 1377,
+  "model": "gpt-6-luna",
+  "source": "authenticated harness audit metadata; configured model identity, not provider attestation"
+}

@@ -24,6 +24,25 @@ env:
   PYTHON_VERSION: '3.13'
 
 jobs:
+  frontend:
+    name: Frontend tests and build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install, test and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+
   tests:
     name: Tests (backend, MCP, harness)
     runs-on: ubuntu-24.04
@@ -189,8 +208,7 @@ jobs:
           - { name: harness,  build: true,  context: digital_bazaar_harness, dockerfile: digital_bazaar_harness/Dockerfile,  args: '' }
           - { name: frontend, build: true,  context: frontend,               dockerfile: frontend/Dockerfile,                args: '' }
           # Third-party runtime images from docker-compose.yml. Keep in sync when they are pinned by digest.
-          - { name: db,       build: false, image: 'postgres:16-alpine' }
-          - { name: ollama,   build: false, image: 'ollama/ollama:latest' }
+          - { name: db,       build: false, image: 'postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d' }
     env:
       IMAGE: ${{ matrix.build && format('bazaar-{0}:ci', matrix.name) || matrix.image }}
     steps:

@@ -52,7 +52,7 @@ class OpenAIModel(Ollama):
 
 
 def model_from_env():
-    provider = os.getenv('MODEL_PROVIDER', 'ollama').strip().lower()
+    provider = os.getenv('MODEL_PROVIDER', 'openai').strip().lower()
     if provider == 'openai':
         return OpenAIModel()
     if provider == 'ollama':

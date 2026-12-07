@@ -1,0 +1,12 @@
+[
+  {
+    "id": "HOSTED-001",
+    "component": "model-gpt-6-luna",
+    "provider": "OpenAI",
+    "version": "gpt-6-luna",
+    "reason": "The official model page publishes only this undated model ID. Keep the existing low-cost model; do not invent a dated snapshot or downloadable weight hash. Provider changes can affect behavior; rerun negotiation and injection checks before a model change.",
+    "source": "https://developers.openai.com/api/docs/models/gpt-6-luna",
+    "approved_by": "Repository owner, explicit approval in development session on 2026-12-07",
+    "review_by": "2027-01-07"
+  }
+]

@@ -13,7 +13,7 @@ A dependency is admitted only if all four checks pass, and the evidence is writt
 | **Exists** | The name resolves on the official registry (PyPI, npm, Docker Hub, Hugging Face, GitHub). AI assistants sometimes invent package names that attackers later register ("slopsquatting"). | Registry link, date checked |
 | **Correct package** | It is the project you meant: the registry page links to the official repository and docs; the name is not a near-miss of a popular package (typosquat). | Repository link; look-alike names checked |
 | **Credible maintainer** | A known organization or maintainer, release history longer than a few weeks, recent releases, real users. | Publisher, first/last release, number of releases |
-| **Pinned** | Exact version, plus hash (Python), digest (images), commit SHA (Actions), revision + SHA-256 (models). Models, datasets and MCP servers are also added to `sbom/ai-bom.cdx.json`. | Lockfile / Dockerfile / workflow diff |
+| **Pinned** | Exact version, plus hash (Python), digest (images), commit SHA (Actions), revision + SHA-256 (offline models), dated hosted snapshot or a reviewed, expiring model exception. Models, datasets and MCP servers are also added to `sbom/ai-bom.cdx.json`. | Lockfile / Dockerfile / workflow diff |
 
 Rejected or unclear → don't add it; record the decision in the PR.
 
@@ -58,8 +58,10 @@ the target machine; passing a static advisory/hash check does not establish that
 |---|---|---|
 | Container images | `name:tag@sha256:<digest>` in every Dockerfile, `docker-compose.yml` and the CI matrix | `python scripts/pin_images.py --ollama-tag <release> --write` (on a machine with Docker); `scripts/check_pins.py` in CI |
 | GitHub Actions | Full 40-character commit SHA, tag in a comment | `scripts/check_pins.py` |
-| qwen3:8b | Exact name and short Ollama ID checked after pull (`OLLAMA_MODEL_ID`, default `500a1f067a9f`); the full manifest SHA-256 remains outstanding | `ollama-pull` service in `docker-compose.yml`; AI-BOM gate still reports missing full hashes |
-| all-MiniLM-L6-v2 | `RAG_MINILM_REVISION` (40-char commit) + `RAG_MINILM_SHA256` (of `model.safetensors`), enforced at load | `app/rag/embeddings.py` |
+| gpt-6-luna (default) | Hosted Responses API, no downloaded weights. Official docs publish no dated snapshot. Owner-approved `HOSTED-001` permits exactly this model/provider until 2027-01-07; the gate prints the exception and rejects changes/expiry. | `sbom/model-pin-exceptions.json`, `scripts/check_pins.py` |
+| qwen3:8b / 1.7b (optional native mode) | Full official registry manifest SHA-256 recorded in AI-BOM; not loaded by default Docker. Compare your provisioned manifest to this hash. | AI-BOM `hash-of` identifies the manifest, not locally verified weights |
+| all-MiniLM-L6-v2 (optional) | HF commit `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` and safetensors SHA-256 from HF LFS metadata in AI-BOM. Loader requires `RAG_MINILM_REVISION` and `RAG_MINILM_SHA256`. | `app/rag/embeddings.py`; weights were not downloaded in this remediation |
+
 
 ## 4. Model files
 
@@ -79,3 +81,9 @@ Used by the MCP server and the harness. Checked on 2026-12-06 against the PyPI J
 | Credible maintainer | Published by "Model Context Protocol a Series of LF Projects, LLC" (Linux Foundation project), MIT licence, 73 releases since 2024-11-20, latest 2026-10-02 |
 | Pinned | `mcp==2.3.0` with both file hashes in `mcp_server/requirements.lock` and `digital_bazaar_harness/requirements.lock`; they match PyPI's published SHA-256 for `mcp-2.3.0.tar.gz` (`8b147a50…`) and `mcp-2.3.0-py3-none-any.whl` (`dd0c44c0…`) |
 | Decision | Registry/project links and published hashes revalidated during automated review. **Human admission approval pending.** Reviewer: [name], PR: [link] |
+
+## 6. Remediation admission record (2026-12-07)
+
+Existing dependencies only: FastAPI 0.128.2 to 0.165.2 (permits fixed Starlette 1.10.0), pytest 9.0.2 to 9.0.3, python-dotenv 1.2.1 to 1.2.2. Exact releases and FastAPI's Starlette requirement were verified against official PyPI JSON metadata. Hashes were regenerated using existing pip-tools 7.7.0 on Linux/Python 3.13. See the [remediation log](release-readiness.md) and raw before/after reports.
+
+Frontend CI uses official `actions/setup-node` v7.0.0 at full commit `820762786026740c76f36085b0efc47a31fe5020`, verified at `https://api.github.com/repos/actions/setup-node/git/ref/tags/v7.0.0`. Node/npm are existing project dependencies; this adds CI setup, not a runtime package. Image digests were resolved with `docker buildx imagetools inspect`. Existing tag names remain next to immutable index digests. No new model weights or arbitrary package sources were admitted.

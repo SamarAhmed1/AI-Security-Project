@@ -100,7 +100,8 @@ def test_real_service_scope_manifest_and_private_data(raw_client,database_engine
     assert tool(c,envelope,f'/internal/negotiations/{second}/tools/make_offer',{'price_cents':27000}).status_code==403
     c.cookies.clear()
     assert c.get(P+'/seller/listings/1/rules',headers={'X-MCP-Key':identity.service_secrets()['mcp_key'],'Authorization':'Bearer '+envelope['credential']}).status_code==401
-    routes={route.path.rsplit('/',1)[-1] for route in main.app.routes if '/tools/' in getattr(route,'path','')}
+    # FastAPI may retain included routers lazily; inspect its public path map.
+    routes={path.rsplit('/',1)[-1] for path in main.app.openapi()['paths'] if '/tools/' in path}
     assert routes=={'make_offer','create_bundle','create_price_hold','set_shipping_terms','accept_deal','escalate_to_seller','update_listing'}
     assert oid>0
 
