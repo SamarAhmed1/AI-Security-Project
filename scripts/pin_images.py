@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ['Dockerfile', 'mcp_server/Dockerfile', 'frontend/Dockerfile', 'digital_bazaar_harness/Dockerfile',
-         'docker/Dockerfile.db', 'docker-compose.yml', '.github/workflows/security-ci.yml']
+         'docker/Dockerfile.postgres', 'docker-compose.yml', '.github/workflows/security-ci.yml']
 # Every third-party image we build from or run. Add new ones here (after the admission check).
 IMAGE = re.compile(r'(?<![\w./-])((?:python|node|nginx|postgres|ollama/ollama):[A-Za-z0-9._-]+)(@sha256:[A-Za-z0-9_-]*)?(?![\w.@-])')
 RELEASE = re.compile(r'\d+\.\d+\.\d+(?:[-.][A-Za-z0-9][A-Za-z0-9_.-]*)?')

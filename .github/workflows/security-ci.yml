@@ -217,7 +217,7 @@ jobs:
           - { name: harness,  build: true,  context: digital_bazaar_harness, dockerfile: digital_bazaar_harness/Dockerfile,  args: '' }
           - { name: frontend, build: true,  context: frontend,               dockerfile: frontend/Dockerfile,                args: '' }
           # PostgreSQL uses a small security-patched wrapper around its pinned official base.
-          - { name: db,       build: true,  context: .,                      dockerfile: docker/Dockerfile.db,                args: '' }
+          - { name: db,       build: true,  context: .,                      dockerfile: docker/Dockerfile.postgres,                args: '' }
     env:
       IMAGE: bazaar-${{ matrix.name }}:ci
     steps:

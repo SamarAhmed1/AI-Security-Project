@@ -13,7 +13,7 @@ services:
   db:
     build:
       context: .
-      dockerfile: docker/Dockerfile.db
+      dockerfile: docker/Dockerfile.postgres
     env_file: .local/compose/db.env
     volumes: [pgdata:/var/lib/postgresql/data]
     networks: [private]
