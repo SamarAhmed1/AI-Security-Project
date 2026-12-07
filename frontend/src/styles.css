@@ -824,3 +824,5 @@ td strong {
   list-style: none;
   font-size: 0.9rem;
 }
+
+.authenticator-setup canvas { display: block; max-width: 100%; height: auto; margin: 0 0 12px; }

@@ -1,9 +1,9 @@
 """Listing and seller-rule persistence; routes enforce seller ownership."""
 from sqlalchemy import or_
 
-from ..integrations import ports
+from ..rag.runtime import schedule_listing
 from ..models import Listing, SellerRule, SecurityNotice, User
-from .workflow import call_integration, record, require, rows, save
+from .workflow import record, require, rows, save
 from .audit import lock_market
 from .policy_engine import require_recent_seller
 
@@ -29,25 +29,28 @@ def create_listing(db, body):
     db.flush()
     record(db, 'listing_created', listing_id=listing.id, version=listing.version)
     db.add(SecurityNotice(user_id=listing.seller_id, listing_id=listing.id, message='A listing was created in your seller account.'))
-    listing = save(db, listing)
-    call_integration(ports.ingestion.listing_changed, listing.id, listing.version)
-    return listing
+    schedule_listing(db, listing.id, listing.version)
+    return save(db, listing)
 
 
 def edit_listing(db, listing_id, body):
     lock_market(db)
     require_recent_seller(db)
     listing = require(db, Listing, listing_id)
-    for key, value in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    photo_content_changed = any(
+        getattr(listing, field) != changes[field] for field in ('title', 'description', 'faq') if field in changes
+    )
+    for key, value in changes.items():
         setattr(listing, key, value)
     if listing.status != 'archived':
         listing.status = 'active' if listing.stock > 0 else 'sold'
-    listing.version += 1
-    record(db, 'listing_changed', listing_id=listing.id, version=listing.version)
+    listing.advance_version(photo_content_changed=photo_content_changed)
+    record(db, 'listing_changed', listing_id=listing.id, version=listing.version,
+           photo_revision=listing.photo_revision)
     db.add(SecurityNotice(user_id=listing.seller_id, listing_id=listing.id, message='Your listing details were changed.'))
-    listing = save(db, listing)
-    call_integration(ports.ingestion.listing_changed, listing.id, listing.version)
-    return listing
+    schedule_listing(db, listing.id, listing.version)
+    return save(db, listing)
 
 
 def set_rules(db, listing_id, body):

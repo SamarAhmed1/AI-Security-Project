@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { toCanvas } from 'qrcode'
 import { AuthRequestError, authCall, currentSession, getHealth, getListings, getNotices, type HumanSession, type Listing, type SecurityNotice } from './api'
 import Workspace from './Workspace'
 
@@ -30,11 +31,33 @@ function ProductIllustration({ lens }: { lens: boolean }) {
   )
 }
 
+function AuthenticatorSetup({ secret, provisioning_uri }: { secret: string; provisioning_uri: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [renderFailed, setRenderFailed] = useState(false)
+  useEffect(() => {
+    if (canvas.current) {
+      void toCanvas(canvas.current, provisioning_uri, { scale: 5, margin: 4 })
+        .catch(() => setRenderFailed(true))
+    }
+  }, [provisioning_uri])
+
+  return <div className="authenticator-setup">
+    {renderFailed ? <p role="alert">The QR code could not be displayed. Use the setup key below.</p> : <>
+      <p>In your phone's authenticator app, choose <strong>Scan a QR code</strong> and point the camera here.</p>
+      <canvas ref={canvas} role="img" aria-label="QR code for setting up your authenticator" />
+    </>}
+    <details open={renderFailed || undefined}><summary>Enter a setup key manually</summary>
+      <code className="setup-key">{secret}</code>
+    </details>
+    <p>Enter the six-digit code shown in your authenticator app, then click Verify.</p>
+  </div>
+}
+
 function AccountPanel({ session, setSession, ready, revision }: { session: HumanSession | null; setSession: (session: HumanSession | null) => void; ready: boolean; revision: number }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
-  const [secret, setSecret] = useState('')
+  const [enrollment, setEnrollment] = useState<{ secret: string; provisioning_uri: string } | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -66,7 +89,7 @@ function AccountPanel({ session, setSession, ready, revision }: { session: Human
       if (cause instanceof AuthRequestError && cause.status === 401) {
         const current = await currentSession(new AbortController().signal).catch(() => null)
         setSession(current)
-        if (!current) { setSecret(''); setCode('') }
+        if (!current) { setEnrollment(null); setCode('') }
       }
     } finally { setBusy(false) }
   }
@@ -76,7 +99,7 @@ function AccountPanel({ session, setSession, ready, revision }: { session: Human
     {!ready ? <p>Checking your session...</p> : !session ?
       <form onSubmit={event => { event.preventDefault(); void act(async () => {
         setSession(await authCall<HumanSession>('login', { username, password }))
-        setPassword(''); setSecret(''); setCode('')
+        setPassword(''); setEnrollment(null); setCode('')
       }) }}>
         <label>Username<input autoComplete="username" required value={username} onChange={event => setUsername(event.target.value)} /></label>
         <label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} /></label>
@@ -85,14 +108,13 @@ function AccountPanel({ session, setSession, ready, revision }: { session: Human
         <p>Signed in as <strong>{session.user.username}</strong>. Verify your authenticator to continue.</p>
         {session.enrollment_required && <>
           <button disabled={busy} onClick={() => void act(async () => {
-            const enrollment = await authCall<{ secret: string }>('mfa/enroll', undefined, session.csrf_token)
-            setSecret(enrollment.secret)
+            setEnrollment(await authCall<{ secret: string; provisioning_uri: string }>('mfa/enroll', undefined, session.csrf_token))
           })}>Set up authenticator</button>
-          {secret && <p>Add this setup key in your authenticator app, then enter its six-digit code: <code className="setup-key">{secret}</code></p>}
+          {enrollment && <AuthenticatorSetup {...enrollment} />}
         </>}
         <form onSubmit={event => { event.preventDefault(); void act(async () => {
           setSession(await authCall<HumanSession>('mfa/verify', { code }, session.csrf_token))
-          setCode(''); setSecret('')
+          setCode(''); setEnrollment(null)
         }) }}>
           <label>Authenticator code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={event => setCode(event.target.value)} /></label>
           <button disabled={busy}>Verify</button>
@@ -121,7 +143,7 @@ function AccountPanel({ session, setSession, ready, revision }: { session: Human
       </>}
     {session && <button disabled={busy} onClick={() => void act(async () => {
       await authCall<void>('logout', undefined, session.csrf_token)
-      setSession(null); setSecret(''); setCode('')
+      setSession(null); setEnrollment(null); setCode('')
     })}>Sign out</button>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}

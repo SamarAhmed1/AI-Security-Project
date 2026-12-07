@@ -12,22 +12,35 @@ from .vision import from_env as vision_from_env
 pipeline = None
 
 
-def configure(session_factory, embedder=None, vision=None, extractor=None):
+def configure(session_factory, embedder=None, vision=None, extractor=None, *, install_hooks=True):
     global pipeline
     from .pipeline import RagPipeline
     if pipeline is not None:
         pipeline.uninstall()
     pipeline = RagPipeline(session_factory, embedder or from_env(), vision if vision is not None else vision_from_env(),
                            extractor if extractor is not None else extractor_from_env())
-    pipeline.install()
-    ports.ingestion = pipeline
+    if install_hooks:
+        pipeline.install()
+        ports.ingestion = pipeline
     return pipeline
 
 
 def configure_from_env(session_factory):
     if os.getenv('RAG_ENABLED') == '1':
-        return configure(session_factory)
+        return configure(session_factory, install_hooks=not worker_url())
     return None
+
+
+def worker_url():
+    return os.getenv('RAG_WORKER_URL', '').rstrip('/')
+
+
+def schedule_listing(db, listing_id, version):
+    if worker_url():
+        from .jobs import enqueue
+        enqueue(db, listing_id, version)
+    else:
+        ports.ingestion.listing_changed(listing_id, version)
 
 
 def reset():

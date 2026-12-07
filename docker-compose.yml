@@ -4,7 +4,7 @@
 #   docker compose up --build
 #   open http://localhost:8080   (demo passwords: .local/compose/demo-accounts.json)
 #
-# Backend and harness call OpenAI; the frontend cannot reach the harness.
+# Ingestion and harness call OpenAI; the frontend cannot reach the harness.
 # MCP and PostgreSQL stay internal. No model weights are downloaded.
 #
 # Images: pin by digest with scripts/pin_images.py (checked in CI by scripts/check_pins.py).
@@ -16,18 +16,42 @@ services:
       dockerfile: docker/Dockerfile.postgres
     env_file: .local/compose/db.env
     volumes: [pgdata:/var/lib/postgresql/data]
-    networks: [private]
+    networks: [private, rag_db]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U bazaar_app -d digital_bazaar"]
       interval: 3s
       retries: 20
 
+  escrow:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.escrow
+    networks: [checkout]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
+      interval: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.27.8@sha256:6abc8e633df15eaf785cfcf38bae48e66f64beecdc03121e249d0f9ec15f0707
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    volumes: [mailpit_data:/data]
+    networks: [mail]
+    ports: ["127.0.0.1:8025:8025"]
+
   backend:
     build: .
-    env_file: [.local/compose/backend.env, .local/compose/openai.env]
+    env_file: [.local/compose/backend.env, .local/compose/openai.env, .local/compose/rag-worker.env]
     environment:
+      ESCROW_URL: http://escrow:8090
+      MAILPIT_SMTP_HOST: mailpit
       AGENT_MODE: harness            # buyer messages queue runs for the real agent
       RAG_ENABLED: "1"
+      RAG_WORKER_URL: http://ingestion:8000
       RAG_EMBEDDER: ${RAG_EMBEDDER:-hash}   # minilm needs INSTALL_RAG_MODEL=true + pins
       RAG_EXTRACTOR: openai          # separate tool-less C-32 call
       RAG_VISION: openai             # only screened photo facts reach the agent
@@ -37,12 +61,32 @@ services:
       - ./.local/compose:/app/.local  # service keys, MFA key, demo passwords (ignored by git)
     depends_on:
       db: {condition: service_healthy}
-    networks: [private, public]
+      escrow: {condition: service_healthy}
+      mailpit: {condition: service_started}
+    networks: [private, public, checkout, mail, rag_ingress]
     ports: ["127.0.0.1:8000:8000"]   # Swagger at http://127.0.0.1:8000/docs (local only)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 5s
       retries: 30
+
+  ingestion:
+    build: .
+    command: ["uvicorn", "app.rag.worker:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: [.local/compose/backend.env, .local/compose/openai.env, .local/compose/rag-worker.env]
+    environment:
+      RAG_EMBEDDER: ${RAG_EMBEDDER:-hash}
+      RAG_EXTRACTOR: openai
+      RAG_VISION: openai
+    depends_on:
+      backend: {condition: service_healthy}
+    networks: [rag_db, rag_ingress, rag_egress]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      retries: 10
 
   mcp:
     build:
@@ -88,6 +132,15 @@ networks:
     internal: true
   public: {}
   egress: {}
+  checkout:
+    internal: true
+  mail: {}
+  rag_ingress:
+    internal: true
+  rag_db:
+    internal: true
+  rag_egress: {}
 
 volumes:
   pgdata: {}
+  mailpit_data: {}

@@ -14,7 +14,7 @@ Digital Bazaar is a synthetic marketplace with a GPT negotiation agent. Buyers b
 python scripts/openai_setup.py configure
 # Enter your API key at the hidden prompt. Existing secrets and data are preserved.
 docker compose up --build -d --wait
-docker compose exec backend python -m app.rag.demo_seed
+docker compose exec ingestion python -m app.rag.demo_seed
 ```
 
 On **Linux Docker Engine**, before the first `up`, grant the backend's container user access to its private runtime directory:
@@ -24,7 +24,7 @@ sudo chown -R 10001:10001 .local/compose
 ```
 
 Windows alternative for configuration: `.\scripts\openai.ps1 configure`.
-Open **http://127.0.0.1:8080/**. Seeding makes paid extraction calls; it uses synthetic listings only. If extraction fails, check `docker compose logs backend harness` and rerun `docker compose exec backend python -m app.rag.reindex` after fixing API access.
+Open **http://127.0.0.1:8080/**. Seeding makes paid extraction calls; it uses synthetic listings only. If extraction fails, check `docker compose logs backend harness` and rerun `docker compose exec ingestion python -m app.rag.reindex` after fixing API access.
 
 Sign in as `buyer`, choose an available product and send **"Would you take $260?"**. Pricing starts negotiation automatically. Click **Confirm this offer** to approve the stored terms; check **Orders & refunds** for the simulated receipt. The five-offer-attempt budget is shared across conversations for the same buyer/product; use `buyer2` or another synthetic listing for a fresh scenario.
 

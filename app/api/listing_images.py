@@ -30,8 +30,8 @@ def prepared_image(listing_id: int, body: SellerImageIn, user=Depends(access.sel
     try:
         if sniff(raw) != body.mime:
             raise ValueError('The file content does not match the declared image type')
-        version = listing_images.reserve(db, listing_id, user.id)
-        return {**images.prepare(raw, body.mime), 'listing_version': version}
+        photo_revision = listing_images.reserve(db, listing_id, user.id)
+        return {**images.prepare(raw, body.mime), 'listing_version': photo_revision}
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
 

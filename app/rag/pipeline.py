@@ -185,8 +185,14 @@ class RagPipeline:
                 # ignores chunks whose version doesn't match, so nothing stale leaks.
                 return
             text_scope = and_(RagChunk.listing_id == listing_id, RagChunk.source_type.in_(LISTING_TEXT_SOURCES))
+            # Re-check even when clearing archived chunks: a later edit can
+            # otherwise race with this worker.
+            def still_valid(db):
+                current = self._public_listing(db, listing_id)
+                return current is not None and current['version'] == version
             if listing['status'] == 'archived':
-                self._store(db, [], replace=text_scope, event='rag_listing_removed', listing_id=listing_id)
+                self._store(db, [], replace=text_scope, event='rag_listing_removed',
+                            listing_id=listing_id, still_valid=still_valid)
                 return
             rows = []
             for i, part in enumerate(split(listing['description'])):
@@ -200,11 +206,6 @@ class RagPipeline:
                 rows.append(self._build(source='listing_faq', ref=f'faq:{i}', raw=part,
                                         trust=SELLER_TRUST, listing=listing))
             rows = rows[:MAX_CHUNKS_PER_LISTING]
-            # Re-checked under the market lock so we never write chunks for a
-            # version that was superseded while we were embedding.
-            def still_valid(db):
-                current = self._public_listing(db, listing_id)
-                return current is not None and current['version'] == version
             self._store(db, rows, replace=text_scope, event='rag_listing_ingested', still_valid=still_valid,
                         notice_user=listing['seller_id'], notice_listing=listing_id,
                         listing_id=listing_id, listing_version=version)

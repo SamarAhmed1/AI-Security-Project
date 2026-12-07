@@ -13,7 +13,7 @@ NegotiationState = Literal[
     'payment_pending', 'completed', 'escalated', 'cancelled',
 ]
 OfferStatus = Literal['open', 'confirmed', 'accepted', 'rejected', 'superseded', 'cancelled']
-DealStatus = Literal['finance_pending', 'ready_for_acceptance', 'ready_for_payment', 'completed', 'rejected', 'refunded']
+DealStatus = Literal['finance_pending', 'ready_for_acceptance', 'ready_for_payment', 'awaiting_delivery', 'completed', 'rejected', 'refunded']
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
 MessageText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
@@ -173,6 +173,7 @@ class ListingOut(CreatedOut):
     price_cents: int
     stock: int
     version: int
+    photo_revision: int | None = None
     status: ListingStatus
     faq: str
 

@@ -15,6 +15,14 @@ def test_default_gpt_stack_isolates_harness_from_frontend():
     config=json.loads(process.stdout)
     harness=config['services']['harness']
     frontend=config['services']['frontend']
+    ingestion=config['services']['ingestion']
+    assert not ingestion.get('ports')
+    assert not set(ingestion['networks']) & set(frontend['networks'])
+    assert config['networks']['rag_ingress']['internal'] is True
+    assert config['networks']['rag_db']['internal'] is True
+    assert ingestion['environment']['RAG_EXTRACTOR']=='openai'
+    assert ingestion['environment']['RAG_VISION']=='openai'
+    assert config['services']['backend']['environment']['RAG_WORKER_URL']=='http://ingestion:8000'
     assert set(harness['networks'])=={'private','egress'}
     assert not set(harness['networks']) & set(frontend['networks'])
     assert not harness.get('ports')
@@ -29,7 +37,7 @@ def test_default_gpt_stack_isolates_harness_from_frontend():
     assert harness['environment']['MODEL_PROVIDER']=='openai'
     assert 'ollama' not in config['services']
     assert 'ollama-pull' not in config['services']
-    for name in ('backend','harness'):
+    for name in ('backend','harness','ingestion'):
         assert any(entry['path'].endswith('openai.env') for entry in config['services'][name]['env_file'])
     for name in ('frontend','mcp','db'):
         assert not any(entry['path'].endswith('openai.env') for entry in config['services'][name].get('env_file',[]))

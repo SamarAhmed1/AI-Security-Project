@@ -14,10 +14,11 @@ Listing text, seller photos and marketplace policies → quarantined chunks → 
 | `reindex.py` | `python -m app.rag.reindex` rebuilds everything |
 
 ## How it's wired
-- `marketplace.create_listing/edit_listing` call `ports.ingestion.listing_changed(id, version)`. Those routes run under `@atomic`, so the hook fires *before* the seller's transaction commits. The pipeline queues the listing per thread and ingests it from a SQLAlchemy `after_commit` listener; a rollback drops the queue. Ingestion errors are logged and never fail the seller's (already committed) edit; retrieval stays fail-closed until a later edit or `reindex` succeeds.
-- The harness (`harness` branch) calls `POST /internal/agent/context` and keeps `extracted_reference` and `manifest`. **That endpoint doesn't exist in the backend yet.** Whoever builds it merges in `build_reference(db, listing_id=..., seller_id=..., buyer_message=..., negotiation_id=...)`, taking the IDs from the verified run credential, and commits the session (the `rag_retrieved` audit event is added but not committed).
-- `extracted_reference` items are `{source, trust, listing_id, text, truncated}`: quarantined fields only. `manifest.rag.chunks` has chunk id, source ref, listing version, content hash and score. The harness puts the manifest in its audit events and never sends it to the model (SO6).
-- Ingestion reads listings only via the `listing_public` view (never `seller_rules`) and writes only to `rag_chunks`, `security_notices` and the audit chain. No write path to D1.
+
+- In Docker, listing changes enqueue durable jobs in the same transaction. The ingestion worker processes committed versions and retries write failures with backoff. Native mode processes listing changes via the existing post-commit hook.
+- The backend authorizes and rate-limits photo uploads, then sends the raw image to the worker over an authenticated private endpoint. The worker returns screened facts or quarantine metadata. The backend checks the photo revision again before storing the photo. A changed title, description or FAQ invalidates earlier photo facts; inventory and price updates preserve them. The separate listing version still advances for stale-offer checks.
+- The harness gets scoped RAG facts through `POST /internal/agent/context`. The retrieval manifest records source versions and hashes for audit. Stale listing chunks, quarantined facts, and facts from another extractor are excluded.
+- The ingestion code reads listings through `listing_public` and writes chunks, audit events and notices. The Docker worker currently shares the backend database credential.
 
 ## Security behavior
 - **Quarantine:** any chunk that matches an injection pattern or contains HTML is stored with `flagged=true`, never retrieved, logged as `rag_chunk_flagged`, and the seller gets a notice. Raw `content` never leaves the table; the agent only sees `fields`.

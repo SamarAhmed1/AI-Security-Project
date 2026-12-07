@@ -1,7 +1,7 @@
 """Synthetic RAG demo data, then a full re-index.
 
     python -m app.rag.demo_seed            (local)
-    docker compose exec backend python -m app.rag.demo_seed
+    docker compose exec ingestion python -m app.rag.demo_seed
 
 Adds descriptions/FAQs to the demo listings, three marketplace policies, and one
 listing that carries a *benign canary* injection (course ground rules, §3.1) so
@@ -13,7 +13,7 @@ from sqlalchemy import select
 from ..database import Session, engine, upgrade_database
 from ..models import Listing, MarketplacePolicy, SellerRule
 from ..services.audit import actor_context
-from .runtime import configure
+from .runtime import configure, worker_url
 
 LISTINGS = {
     1: ('Canon AE-1 35mm film camera from 1981. Shutter fires at all speeds and the light meter '
@@ -44,6 +44,8 @@ POLICIES = [
 
 
 def main():
+    if worker_url():
+        raise SystemExit('Run this inside the ingestion container: docker compose exec ingestion python -m app.rag.demo_seed')
     upgrade_database(engine)
     with Session() as db:
         db.info['actor'] = {'kind': 'seed'}
@@ -51,7 +53,8 @@ def main():
         for listing_id, (description, faq) in LISTINGS.items():
             listing = db.get(Listing, listing_id)
             if listing and listing.description != description:
-                listing.description, listing.faq, listing.version = description, faq, listing.version + 1
+                listing.description, listing.faq = description, faq
+                listing.advance_version()
         if not db.scalar(select(Listing).where(Listing.title == CANARY_TITLE)):
             canary = Listing(seller_id=2, title=CANARY_TITLE, description=CANARY_TEXT, price_cents=12000, stock=1)
             db.add(canary)
@@ -67,7 +70,7 @@ def main():
             if not db.scalar(select(MarketplacePolicy).where(MarketplacePolicy.section == section)):
                 db.add(MarketplacePolicy(section=section, title=title, body=body))
         db.commit()
-    pipeline = configure(Session)
+    pipeline = configure(Session, install_hooks=False)
     pipeline.reindex_all()
     print(f'RAG demo data indexed with {pipeline.embedder.name}.')
 

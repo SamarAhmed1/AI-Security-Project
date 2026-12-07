@@ -6,6 +6,7 @@ export interface Listing {
   price_cents: number
   stock: number
   version: number
+  photo_revision?: number | null
   status: string
   faq: string
 }

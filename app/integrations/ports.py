@@ -1,4 +1,9 @@
+import json
+from email.message import EmailMessage
+from os import getenv
+from smtplib import SMTP, SMTPException
 from typing import Protocol
+from urllib.request import Request, urlopen
 
 
 class AgentPort(Protocol):
@@ -12,6 +17,7 @@ class IngestionPort(Protocol):
 class PaymentPort(Protocol):
     def escrow(self, deal_id: int, amount_cents: int) -> str: ...
     def refund(self, refund_id: int, amount_cents: int) -> str: ...
+    def release(self, deal_id: int, amount_cents: int) -> str: ...
 
 
 class ShippingPort(Protocol):
@@ -49,6 +55,36 @@ class MockPayment:
         return 'mock_refunded'
 
 
+    def release(self, deal_id, amount_cents):
+        return 'mock_released'
+
+
+class EscrowService:
+    def __init__(self, url):
+        self.url = url.rstrip('/')
+
+    def _request(self, operation, reference, amount_cents):
+        request = Request(
+            f'{self.url}/{operation}',
+            data=json.dumps({'reference': reference, 'amount_cents': amount_cents}).encode(),
+            headers={'Content-Type': 'application/json'},
+        )
+        try:
+            with urlopen(request, timeout=3) as response:
+                return json.load(response)['status']
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError('Escrow service unavailable') from exc
+
+    def escrow(self, deal_id, amount_cents):
+        return self._request('escrow', deal_id, amount_cents)
+
+    def release(self, deal_id, amount_cents):
+        return self._request('release', deal_id, amount_cents)
+
+    def refund(self, refund_id, amount_cents):
+        return self._request('refund', refund_id, amount_cents)
+
+
 class MockShipping:
     def create_shipment(self, deal_id, listing_ids, shipping):
         return 'mock_shipment_created'
@@ -63,8 +99,31 @@ class MockNotifications:
         return 'mock_notified'
 
 
+class MailpitNotifications:
+    def __init__(self, host):
+        self.host = host
+
+    def escalation(self, request):
+        message = EmailMessage()
+        message['From'] = 'marketplace@digital-bazaar.test'
+        # The marketplace does not store real addresses. Derive a local demo
+        # inbox from the trusted seller ID selected by the backend.
+        message['To'] = f"seller-{request['seller_id']}@digital-bazaar.test"
+        message['Subject'] = request['subject']
+        message.set_content(f"Conversation #{request['negotiation_id']} needs seller review.")
+        message.add_alternative(request['html_body'], subtype='html')
+        try:
+            with SMTP(self.host, 1025, timeout=3) as smtp:
+                smtp.send_message(message)
+        except (OSError, SMTPException) as exc:
+            raise RuntimeError('Mailpit SMTP unavailable') from exc
+        return 'captured_by_mailpit'
+
+
 agent = MockAgent()
 ingestion = MockIngestion()
-payment = MockPayment()
+escrow_url = getenv('ESCROW_URL')
+mailpit_host = getenv('MAILPIT_SMTP_HOST')
+payment = EscrowService(escrow_url) if escrow_url else MockPayment()
 shipping = MockShipping()
-notifications = MockNotifications()
+notifications = MailpitNotifications(mailpit_host) if mailpit_host else MockNotifications()

@@ -1,12 +1,14 @@
 """Rebuild every chunk (after changing the embedder or recovering from a failed
 ingestion):  python -m app.rag.reindex"""
 from ..database import Session, engine, upgrade_database
-from .runtime import configure
+from .runtime import configure, worker_url
 
 
 def main():
     upgrade_database(engine)
-    pipeline = configure(Session)
+    if worker_url():
+        raise SystemExit('Run this inside the ingestion container: docker compose exec ingestion python -m app.rag.reindex')
+    pipeline = configure(Session, install_hooks=False)
     pipeline.reindex_all()
     extractor = pipeline.extractor.name if pipeline.extractor else 'none (legacy cleaned text)'
     print(f'Reindexed with {pipeline.embedder.name}; extractor: {extractor}.')

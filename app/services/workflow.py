@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from ..integrations import ports
+from ..rag.runtime import schedule_listing, worker_url
 from ..models import (AgentRun, BuyerConfirmation, Deal, Hold, InventoryReservation, Listing,
                       ListingProposal, LoginThrottle, Message, Negotiation, Offer, PauseScope,
                       Refund, SecurityNotice, Settings, User, now)
@@ -378,13 +379,35 @@ def pay_deal(db,did):
     ensure(shipping_status=='mock_shipment_created','Mock shipping failed')
     actor_context(db,'deal')
     for item in listings:
-        item.stock-=1;item.version+=1
+        item.stock -= 1
+        item.advance_version(photo_content_changed=False)
         if item.stock==0: item.status='sold'
-    deal.payment_status=status;deal.status='completed';negotiation.state='completed'
+        if worker_url():
+            schedule_listing(db, item.id, item.version)
+    deal.payment_status=status
+    deal.status='awaiting_delivery' if ports.escrow_url else 'completed'
+    negotiation.state='completed'
     policy.release_holds(db,offer.id,'paid')
     revoke_runs(db,negotiation.id,db.info.get('actor',{}).get('run_id'))
     record(db,'escrow_completed',deal_id=did,terms_hash=deal.terms_hash)
     return save(db,deal)
+
+
+def confirm_delivery(db, did):
+    lock_market(db)
+    deal = require(db, Deal, did)
+    if deal.status == 'completed' and deal.payment_status == 'mock_released':
+        return deal
+    ensure(deal.status == 'awaiting_delivery' and deal.payment_status == 'mock_escrowed',
+           'This order is not awaiting delivery.')
+    ensure(bool(ports.escrow_url), 'The escrow service is not configured.')
+    status = call_integration(ports.payment.release, deal.id, deal.price_cents)
+    ensure(status == 'mock_released', 'Simulated escrow release failed.')
+    deal.payment_status = status
+    deal.status = 'completed'
+    record(db, 'delivery_confirmed', deal_id=did, terms_hash=deal.terms_hash)
+    record(db, 'escrow_released', deal_id=did, terms_hash=deal.terms_hash)
+    return save(db, deal)
 
 
 def publish_seller_review_notice(db,nid):
@@ -408,12 +431,12 @@ def escalate(db,nid,body):
         seller_id=negotiation.seller_id, negotiation_id=nid, issue=body.issue,
         excerpt=buyer_message.content if buyer_message else '',
     )
-    call_integration(ports.notifications.escalation, notification_request)
+    notification_status = call_integration(ports.notifications.escalation, notification_request)
     if negotiation.state!='escalated':
         publish_seller_review_notice(db,nid)
     negotiation.state='escalated';close_open_offers(db,nid,'cancelled',include_confirmed=True);revoke_runs(db,nid)
     db.add(SecurityNotice(user_id=negotiation.seller_id,message='A buyer negotiation needs your review.'))
-    record(db,'escalation',negotiation_id=nid,issue=body.issue)
+    record(db,'escalation',negotiation_id=nid,issue=body.issue,notification_status=notification_status)
     return save(db,negotiation)
 
 
@@ -521,7 +544,10 @@ def decide_refund(db,rid,body):
         actor_context(db,'refund')
         for lid in sorted(offer.listing_ids):
             listing=require(db,Listing,lid)
-            listing.stock+=1;listing.version+=1
+            listing.stock += 1
+            listing.advance_version(photo_content_changed=False)
+            if worker_url():
+                schedule_listing(db, listing.id, listing.version)
             if listing.status=='sold': listing.status='active'
     else: refund.status='rejected'
     record(db,'refund_decision',refund_id=rid,deal_id=deal.id,approved=body.approved)

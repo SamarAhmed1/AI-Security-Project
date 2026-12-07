@@ -12,7 +12,10 @@ the legacy path keeps the screened, price-redacted description as `text`.
 The slow vision/extractor calls run without holding the marketplace lock.
 """
 import hashlib
+import json
 import logging
+from os import getenv
+from urllib.request import Request, urlopen
 
 from . import runtime
 from .extraction import facts_hash, validated_output
@@ -31,6 +34,21 @@ def prepare(image: bytes, declared_mime: str) -> dict:
     result = {'sha256': hashlib.sha256(image).hexdigest(), 'mime': mime, 'size_bytes': len(image),
               'data': image, 'status': 'quarantined', 'flags': [], 'facts': None, 'facts_hash': None,
               'vision_model': None, 'extractor': None}
+    worker_url = runtime.worker_url()
+    if worker_url:
+        request = Request(f'{worker_url}/photo', data=image, headers={
+            'Content-Type': mime, 'X-RAG-Worker-Key': getenv('RAG_WORKER_KEY', ''),
+        })
+        try:
+            with urlopen(request, timeout=120) as response:
+                metadata = json.loads(response.read(32_769))
+            result.update({key: metadata[key] for key in (
+                'status', 'flags', 'facts', 'facts_hash', 'vision_model', 'extractor',
+            )})
+        except (OSError, ValueError, KeyError, TypeError):
+            log.warning('Ingestion worker unavailable; seller image quarantined')
+            result['flags'] = ['vision_unavailable']
+        return result
     pipeline = runtime.pipeline
     if pipeline is None:
         result['flags'] = ['vision_unavailable']

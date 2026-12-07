@@ -94,7 +94,7 @@ function readBase64(file: File) {
 }
 
 /** Seller listing photo upload (E-02). The agent only ever gets a screened description, never the image. */
-function ImageAttach({ listingId, listingVersion, ctx }: { listingId: number; listingVersion: number; ctx: Context }) {
+function ImageAttach({ listingId, photoRevision, ctx }: { listingId: number; photoRevision: number; ctx: Context }) {
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
   const [inputKey, setInputKey] = useState(0)
@@ -122,7 +122,7 @@ function ImageAttach({ listingId, listingVersion, ctx }: { listingId: number; li
     {error && <p role="alert">{error}</p>}
     {receipts.error && <p role="alert">{receipts.error}</p>}
     {receipts.data && receipts.data.length > 0 && <ul className="image-receipts" aria-label="Attached photos">{receipts.data.map(item =>
-      <li key={item.id}>{item.mime.replace('image/', '').toUpperCase()} · {Math.max(1, Math.round(item.size_bytes / 1024))} KB · {date(item.created_at)} <Badge value={item.listing_version !== listingVersion ? 'image_outdated' : item.status === 'ok' ? 'image_shared' : 'image_held'} /></li>)}</ul>}
+      <li key={item.id}>{item.mime.replace('image/', '').toUpperCase()} · {Math.max(1, Math.round(item.size_bytes / 1024))} KB · {date(item.created_at)} <Badge value={item.listing_version !== photoRevision ? 'image_outdated' : item.status === 'ok' ? 'image_shared' : 'image_held'} /></li>)}</ul>}
   </div>
 }
 
@@ -242,6 +242,10 @@ function Deals({ ctx, approvals = false }: { ctx: Context; approvals?: boolean }
       <div className="record-list">{resource.data?.map(deal => <article className="record-card" key={deal.id}><div className="button-row"><Badge value={deal.status} /><span className="hint">{date(deal.created_at)}</span></div><DealTerms deal={deal} />
         {approvals && <div className="decision-actions"><p>Approve these stored terms for simulated escrow? Changed terms require a fresh quote.</p><div className="button-row"><button type="button" onClick={() => void ctx.run(`/finance/approvals/${deal.id}`, 'POST', { approved: true }, 'Deal approved.')}>Approve deal #{deal.id}</button><button type="button" className="secondary danger" onClick={() => void ctx.run(`/finance/approvals/${deal.id}`, 'POST', { approved: false }, 'Deal rejected.')}>Reject deal #{deal.id}</button></div></div>}
         <OrderProgress deal={deal} />
+        {ctx.session.user.role === 'buyer' && deal.status === 'awaiting_delivery' && <div className="decision-actions">
+          <p>Confirm simulated delivery to release the funds held in escrow.</p>
+          <button type="button" onClick={() => void ctx.run(`/deals/${deal.id}/confirm-delivery`, 'POST', undefined, 'Delivery confirmed and simulated funds released.')}>Confirm delivery</button>
+        </div>}
         {['completed', 'refunded'].includes(deal.status) && <RefundHistory deal={deal} ctx={ctx} />}
         {deal.status === 'finance_pending' && !approvals && <p className="hint">Awaiting finance approval. No stock or payment has been committed.</p>}
         {deal.status === 'ready_for_acceptance' && <p className="hint">Approved terms are awaiting completion. If confirmation expires, renew it in Conversations.</p>}
@@ -303,7 +307,7 @@ function SellerEditor({ listing, ctx, close, saved }: { listing: Listing | null;
       {listing && <><label>FAQ<textarea name="faq" maxLength={2000} rows={3} defaultValue={listing.faq} /></label><label className="checkbox"><input name="archived" type="checkbox" defaultChecked={listing.status === 'archived'} />Archive this listing</label></>}
       <button disabled={!ctx.fresh || saving}>{saving ? 'Saving product…' : listing ? 'Save product details' : 'Create product & save permissions'}</button>
     </form>{error && <p role="alert">{error}</p>}
-    {listing && <ImageAttach key={listing.id} listingId={listing.id} listingVersion={listing.version} ctx={ctx} />}
+    {listing && <ImageAttach key={listing.id} listingId={listing.id} photoRevision={listing.photo_revision ?? listing.version} ctx={ctx} />}
     {listing && <div className="private-rules"><p className="eyebrow">PRIVATE · SELLER ONLY</p><h4>Floor price & negotiation permissions</h4>
       {rules.loading ? <p>Loading private rules…</p> : rules.error && !rulesMissing ? <p role="alert">{rules.error}</p> : <form key={rules.data?.version ?? 'new'} onSubmit={event => { event.preventDefault(); setError(''); try {
         const data = new FormData(event.currentTarget)

@@ -14,7 +14,7 @@ try {
         & docker compose up -d --build --wait
         if ($LASTEXITCODE -ne 0) { throw 'Docker startup failed.' }
         Write-Host 'GPT stack running: http://127.0.0.1:8080/'
-        Write-Host 'Rebuild product facts after switching providers: docker compose exec backend python -m app.rag.reindex'
+        Write-Host 'Rebuild product facts after switching providers: docker compose exec ingestion python -m app.rag.reindex'
     } else {
         & $pythonPath scripts/openai_setup.py $Action
         if ($LASTEXITCODE -ne 0) { throw 'OpenAI setup did not complete.' }

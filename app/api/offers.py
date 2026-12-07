@@ -86,6 +86,14 @@ def deal(did: int, user=Depends(access.deal_reader), db: Session = D):
     return workflow.require(db, Deal, did)
 
 
+@router.post('/deals/{did}/confirm-delivery', response_model=DealOut, tags=['Offers and deals'],
+             dependencies=[Depends(write_context)])
+@atomic(DealOut)
+def confirm_delivery(did: int, user=Depends(access.buyer), db: Session = D):
+    access.deal(db, did, user)
+    return workflow.confirm_delivery(db, did)
+
+
 @router.post('/deals/{did}/refunds',response_model=RefundOut,tags=['Offers and deals'],dependencies=[Depends(write_context)])
 @atomic(RefundOut)
 def refund(did: int,body: RefundIn,user=Depends(access.buyer),db: Session=D):

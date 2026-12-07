@@ -370,7 +370,15 @@ def test_photos_are_scoped_to_listing_and_current_version(raw_client, database_e
     assert upload(c, database_engine, listing_id=2).status_code == 200
     assert agent_view(c, database_engine, nid)['seller_image_descriptions'] == []
     assert upload(c, database_engine).status_code == 200
-    assert agent_view(c, database_engine, nid)['seller_image_descriptions']
+    before = agent_view(c, database_engine, nid)['seller_image_descriptions']
+    assert before
+    human(c, database_engine, 2)
+    response = c.patch(P + '/seller/listings/1', json={'stock': 3, 'price_cents': 30000})
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated['version'] > updated['photo_revision']
+    assert agent_view(c, database_engine, nid)['seller_image_descriptions'] == before
+
     human(c, database_engine, 2)
     assert c.patch(P + '/seller/listings/1', json={'description': 'A different camera description.'}).status_code == 200
     assert agent_view(c, database_engine, nid)['seller_image_descriptions'] == []

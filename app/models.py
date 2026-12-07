@@ -69,9 +69,19 @@ class Listing(CreatedRecord, Base):
     price_cents: Mapped[int]
     stock: Mapped[int] = mapped_column(default=1)
     version: Mapped[int] = mapped_column(default=1)
+    photo_context_version: Mapped[int | None]
     status: Mapped[str] = mapped_column(String(30), default='active')
     faq: Mapped[str] = mapped_column(Text, default='', server_default=text("''"))
     __table_args__ = (CheckConstraint('stock >= 0', name='ck_listings_stock_nonnegative'),)
+
+
+    @property
+    def photo_revision(self) -> int:
+        return self.version if self.photo_context_version is None else self.photo_context_version
+
+    def advance_version(self, *, photo_content_changed: bool = True) -> None:
+        self.photo_context_version = None if photo_content_changed else self.photo_revision
+        self.version += 1
 
 
 class SellerRule(Base):
@@ -243,6 +253,14 @@ class MarketplacePolicy(CreatedRecord, Base):
     title: Mapped[str] = mapped_column(String(150))
     body: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(default=1)
+
+
+class RagIngestionJob(Base):
+    __tablename__ = 'rag_ingestion_jobs'
+    listing_id: Mapped[int] = mapped_column(ForeignKey('listings.id', ondelete='CASCADE'), primary_key=True)
+    listing_version: Mapped[int]
+    attempts: Mapped[int]
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class RagChunk(CreatedRecord, Base):

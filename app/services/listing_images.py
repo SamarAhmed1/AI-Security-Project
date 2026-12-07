@@ -27,30 +27,30 @@ def reserve(db, listing_id, seller_id):
     require_recent_seller(db)
     listing = writable_listing(db, listing_id, seller_id)
     count = db.scalar(select(func.count()).select_from(SellerImage).where(
-        SellerImage.listing_id == listing_id, SellerImage.listing_version == listing.version))
+        SellerImage.listing_id == listing_id, SellerImage.listing_version == listing.photo_revision))
     ensure(count < MAX_IMAGES_PER_LISTING, 'Image limit reached for this listing')
     recent = db.scalar(select(func.count()).select_from(SellerImage).where(
         SellerImage.seller_id == seller_id, SellerImage.created_at > now() - timedelta(hours=1)))
     if recent >= IMAGES_PER_HOUR:
         raise HTTPException(429, 'Request quota exceeded')
     rate_limit(db, f'images:seller:{seller_id}', IMAGES_PER_HOUR, 3600)
-    version = listing.version
+    photo_revision = listing.photo_revision
     db.commit()
-    return version
+    return photo_revision
 
 
 def store(db, listing_id, seller_id, prepared):
     lock_market(db)
     require_recent_seller(db)
     listing = writable_listing(db, listing_id, seller_id)
-    ensure(listing.version == prepared['listing_version'], 'Listing changed during upload; upload again')
+    ensure(listing.photo_revision == prepared['listing_version'], 'Listing changed during upload; upload again')
     count = db.scalar(select(func.count()).select_from(SellerImage).where(
-        SellerImage.listing_id == listing_id, SellerImage.listing_version == listing.version))
+        SellerImage.listing_id == listing_id, SellerImage.listing_version == listing.photo_revision))
     ensure(count < MAX_IMAGES_PER_LISTING, 'Image limit reached for this listing')
     image = SellerImage(listing_id=listing_id, seller_id=seller_id, **prepared)
     db.add(image)
     db.flush()
-    record(db, 'seller_image_uploaded', listing_id=listing_id, version=listing.version,
+    record(db, 'seller_image_uploaded', listing_id=listing_id, version=listing.version, photo_revision=listing.photo_revision,
            image_id=image.id, sha256=image.sha256, mime=image.mime, size_bytes=image.size_bytes,
            status=image.status, flags=image.flags, vision_model=image.vision_model,
            extractor=image.extractor, facts_hash=image.facts_hash,

@@ -4,13 +4,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.integrations import ports
-from app.models import Event, Listing, MarketplacePolicy, RagChunk, SecurityNotice, Settings, User
+from app.models import Event, Listing, MarketplacePolicy, RagChunk, RagIngestionJob, SecurityNotice, Settings, User
 from app.rag import runtime
+from app.rag.jobs import process_next
 from app.rag.embeddings import HashEmbedder, MiniLMEmbedder
 from app.rag.context import build_reference
 from app.rag.sanitize import injection_flags, normalize, quarantine, redact_pricing
 from app.rag.vision import MockVision
-from app.services.audit import actor_context
+from app.services.audit import actor_context, lock_market
 from test_agent_business_security import P, human
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
@@ -60,6 +61,36 @@ def chunks(engine, **where):
 def retrieve(rag, engine, query, listing_id=1, seller_id=2):
     with Session(engine) as db:
         return rag.retrieve(db, listing_id=listing_id, seller_id=seller_id, query=query)
+
+
+def test_docker_job_indexes_only_committed_listing_versions(rag, database_engine, monkeypatch):
+    monkeypatch.setenv('RAG_WORKER_URL', 'http://ingestion:8000')
+    first_version = ingest(rag, database_engine, 1, description=CAMERA)
+    assert any(row['listing_version'] == first_version for row in
+               retrieve(rag, database_engine, 'Canon AE-1 film camera'))
+    with seeded(database_engine) as db:
+        lock_market(db)
+        listing = db.get(Listing, 1)
+        listing.description = 'Tested selenium meter and walnut grip.'
+        listing.version += 1
+        runtime.schedule_listing(db, listing.id, listing.version)
+        db.rollback()
+        assert db.get(RagIngestionJob, 1) is None
+
+        lock_market(db)
+        listing = db.get(Listing, 1)
+        listing.description = 'Tested selenium meter and walnut grip.'
+        listing.version += 1
+        committed_version = listing.version
+        runtime.schedule_listing(db, listing.id, committed_version)
+        db.commit()
+
+    assert not retrieve(rag, database_engine, 'Canon AE-1 film camera')
+    assert process_next(rag)
+    assert not process_next(rag)
+    found = retrieve(rag, database_engine, 'selenium meter walnut grip')
+    assert any(item['listing_version'] == committed_version and 'walnut grip' in item['text'] for item in found)
+    assert not retrieve(rag, database_engine, 'selenium meter walnut grip', seller_id=999)
 
 
 # ---------- sanitizer ----------

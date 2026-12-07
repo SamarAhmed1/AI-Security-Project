@@ -2,6 +2,7 @@
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 import pytest
 from sqlalchemy import inspect, text
 
@@ -31,7 +32,8 @@ def test_adopt_phase1_preserves_existing_data(database_engine):
         for table in tables:
             selection = ', '.join(columns[table])
             assert conn.execute(text(f'SELECT {selection} FROM {table} ORDER BY 1')).all() == before[table]
-        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '0011'
+        head = ScriptDirectory.from_config(migration_config(conn)).get_current_head()
+        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == head
         assert conn.execute(text('SELECT created_at FROM listings WHERE id = 21')).scalar_one() is not None
         assert compare_metadata(MigrationContext.configure(conn, opts={
             'compare_type': True, 'compare_server_default': True,

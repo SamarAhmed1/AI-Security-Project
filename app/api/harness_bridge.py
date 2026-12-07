@@ -209,7 +209,7 @@ def context(body: ContextIn, request: Request, response: Response, db=Depends(db
     # E-02: the current listing's seller photos, as screened facts only (never bytes or raw descriptions).
     recent_images = [] if item is None or item.status == 'archived' or db.get(Settings, 1).retrieval_paused else db.scalars(select(SellerImage).where(SellerImage.listing_id == negotiation.listing_id,
                                                         SellerImage.seller_id == negotiation.seller_id,
-                                                        SellerImage.listing_version == item.version,
+                                                        SellerImage.listing_version == item.photo_revision,
                                                         SellerImage.status == 'ok')
                                .order_by(SellerImage.id.desc()).limit(3)).all()
     image_descriptions = agent_descriptions(reversed(recent_images))

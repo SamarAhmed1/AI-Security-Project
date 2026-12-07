@@ -42,8 +42,8 @@ From the repository root in PowerShell:
 ```
 
 Open <http://127.0.0.1:8080/>. Existing database and demo accounts are reused.
-The key is passed only to backend and harness, never frontend or MCP. Keep the
-private env file out of shared ZIPs. Only those two application services receive the API key and reach OpenAI.
+The key is available to the backend, ingestion worker and harness, never frontend or MCP. Keep the
+private env file out of shared ZIPs. The ingestion worker and harness make the OpenAI calls.
 Native Ollama remains an explicit optional mode. No model weights are downloaded.
 Default model: `gpt-6-luna` (cost-focused), configurable in `.local/compose/openai.env` with
 `OPENAI_MODEL`, `OPENAI_REASONING_EFFORT` and `OPENAI_MAX_OUTPUT_TOKENS`.
@@ -55,7 +55,7 @@ After switching providers, rebuild facts once (paid extraction calls) so existin
 listings are available under the new extractor identity:
 
 ```powershell
-docker compose exec backend python -m app.rag.reindex
+docker compose exec ingestion python -m app.rag.reindex
 ```
 
 Existing seller photos described by MockVision, another vision model or another
@@ -85,16 +85,43 @@ Python 3.13, Docker Desktop/Engine with Compose, and an OpenAI API key with cred
 ```sh
 python scripts/openai_setup.py configure
 docker compose up --build -d --wait
-docker compose exec backend python -m app.rag.demo_seed
+docker compose exec ingestion python -m app.rag.demo_seed
 ```
 
 On Linux Engine, run `sudo chown -R 10001:10001 .local/compose` after setup and before startup. The backend runs as uid 10001 and must write demo accounts/runtime keys there. Use `sudo` to read those files on Linux. Windows/macOS Docker Desktop mounts handle this differently.
 
 Open http://127.0.0.1:8080. Docker passwords are in `.local/compose/demo-accounts.json`; Swagger is local-only at http://127.0.0.1:8000/docs. `compose.openai.yml` is a no-op compatibility file for earlier commands; it is not required.
 
-Seeding and reindexing call GPT for C-32 extraction and incur API charges. On extraction failure, fix API access and run `docker compose exec backend python -m app.rag.reindex`. Seller photos use GPT vision with screening; only current screened facts reach the agent. Photos are not publicly downloadable. Seller changes require fresh MFA.
+Seeding and reindexing call GPT for C-32 extraction and incur API charges. On extraction failure, fix API access and run `docker compose exec ingestion python -m app.rag.reindex`. Seller photos use GPT vision with screening; only current screened facts reach the agent. Photos are not publicly downloadable. Seller changes require fresh MFA.
 
 Use `docker compose logs -f backend harness mcp` to diagnose requests. Preserve the database volume and `.local/compose`; do not reset them to troubleshoot an API error. Offer attempt limits apply across conversations for the same buyer/product. The admin can pause one test negotiation without stopping the whole app.
+
+## RAG ingestion worker
+
+Docker runs ingestion in a dedicated container. Listing edits commit together
+with a durable indexing job, which the worker picks up in the background.
+Until it finishes, retrieval excludes chunks from the old listing version.
+Photo uploads use the private worker endpoint and retain their existing
+processed or quarantined result. The backend still authorizes uploads and
+checks the listing version before storing photos. Use `docker compose logs ingestion`
+to diagnose worker errors.
+
+For an existing checkout, run `./scripts/openai.ps1 prepare` once to create the
+worker's local secret before rebuilding. It preserves the existing OpenAI key
+and makes no API call.
+
+## Demo checkout and seller email
+
+In Docker, confirm a stored offer and open **Orders**. Complete any required
+finance approval. The order shows funds held in simulated escrow and a simulated
+shipment. As the buyer, select **Confirm delivery** to release the escrow and
+complete the order. The backend stores the order state in PostgreSQL. The
+internal escrow container simulates responses for hold, release, and refund.
+
+Seller escalations create an in-app notice and an email captured at
+http://127.0.0.1:8025/ (Mailpit). Recipients are seller-specific demo addresses
+such as seller-2@digital-bazaar.test. The order receipt preview remains in the
+browser. Mailpit needs no credentials for this local demo.
 
 ## Optional offline/native mode
 
