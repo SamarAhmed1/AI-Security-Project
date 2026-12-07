@@ -1,12 +1,18 @@
 """Serialized marketplace writes and a verifiable, database-guarded audit chain."""
 import hashlib
 import json
+import re
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 
 from ..models import Event, Settings, now
+
+
+def tool_call_id(request):
+    value = request.headers.get('Idempotency-Key', '')
+    return value if re.fullmatch(r'[A-Za-z0-9_-]{8,128}', value) else None
 
 
 def canonical(value):

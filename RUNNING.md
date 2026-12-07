@@ -110,6 +110,19 @@ For an existing checkout, run `./scripts/openai.ps1 prepare` once to create the
 worker's local secret before rebuilding. It preserves the existing OpenAI key
 and makes no API call.
 
+## Runtime monitoring
+
+An administrator can open **Audit trail ? Show monitoring alerts** to see the
+latest rejection-threshold, verified scope-mismatch, budget, timeout, and
+unexpected failure events. Search the same call ID in the audit trail and
+`docker compose logs mcp harness backend` to trace a dispatch. The third
+backend rejection in a negotiation records the containment alert and revokes
+the negotiation's runs. Unknown execution outcomes require reconciliation
+against the backend audit records and order state before another write.
+
+Use **Controls ? Verify audit chain** to run integrity verification manually.
+The audit log stays in PostgreSQL for the life of the local database volume.
+
 ## Demo checkout and seller email
 
 In Docker, confirm a stored offer and open **Orders**. Complete any required

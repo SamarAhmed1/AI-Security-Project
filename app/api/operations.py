@@ -2,6 +2,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..security import authorization as access
@@ -47,15 +48,20 @@ def pay(did: int, user=Depends(access.buyer), db: Session = D):
 def events(params: Annotated[EventQuery, Query()], user=Depends(access.admin), db: Session = D):
     """Redacted audit entries with chain hashes; private rules are never returned."""
     filters = [] if params.kind is None else [Event.kind == params.kind]
+    if params.alerts:
+        filters.append(Event.details['alert'].as_boolean().is_(True))
     allowed = {'listing_id','version','negotiation_id','offer_id','tool','shipping','deal_id','approved','paused',
                'argument_hash','terms_hash','actor','run_id','status','scope','target_id','operation','table',
                'before_hash','after_hash','hold_id','proposal_id','refund_id','path','user_id','trigger',
                'message_id','credential_hash','context_hash','policy_version','result_hash','alert',
                'step','decision','reason','arguments','price_basis','extractor','extraction_status',
+               'call_id','elapsed_ms','rejected_count','action','buyer_id','seller_id',
                'image_id','image_ids','sha256','mime','size_bytes','flags','vision_model','facts_hash','dropped_fields','model'}
+    order = Event.id.desc() if params.alerts else Event.id
+    records = db.scalars(select(Event).where(*filters).order_by(order).limit(params.limit).offset(params.offset))
     return [dict(id=event.id, kind=event.kind, created_at=event.created_at,previous_hash=event.previous_hash,entry_hash=event.entry_hash,
                  details={key: value for key, value in event.details.items() if key in allowed})
-            for event in workflow.rows(db, Event, *filters, limit=params.limit, offset=params.offset)]
+            for event in records]
 
 
 @router.put('/admin/kill-switch', response_model=SettingsOut, tags=['Admin'], dependencies=[Depends(write_context)])

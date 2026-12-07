@@ -57,6 +57,25 @@ class Tests(unittest.TestCase):
         self.b=Backend(); self.d=Dispatch(); self.m=Model(outputs); self.h=Harness(self.b,self.d,self.m); self.s=Scope('b','l','s','n','r','m','SECRET')
     def test_loop(self):
         self.setup_run([call(),FINAL]); self.assertEqual(self.h.run(self.s,'offer')['status'],'completed'); self.assertEqual(len(self.d.calls),1); self.assertNotIn('CANARY_RAW',str(self.m.inputs)); self.assertNotIn('SECRET',str(self.m.inputs)); self.assertNotIn('24000',str(self.m.inputs))
+    def test_dispatch_timeout_is_correlated_and_stops_without_retry(self):
+        self.setup_run([call(), FINAL])
+        with patch.object(self.d, 'call', side_effect=TimeoutError) as dispatch:
+            result = self.h.run(self.s, 'offer')
+        self.assertEqual(result['status'], 'execution_unknown')
+        self.assertEqual(dispatch.call_count, 1)
+        requested, terminal = self.b.logs
+        self.assertEqual(requested['call_id'], terminal['call_id'])
+        self.assertEqual(terminal['reason'], 'dispatch_timeout')
+        self.assertGreaterEqual(terminal['elapsed_ms'], 0)
+
+    def test_model_timeout_is_reported_without_dispatch(self):
+        self.setup_run([])
+        with patch.object(self.m, 'chat', side_effect=TimeoutError):
+            result = self.h.run(self.s, 'offer')
+        self.assertEqual(result['status'], 'error')
+        self.assertFalse(self.d.calls)
+        self.assertEqual(self.b.logs[-1]['reason'], 'run_timeout')
+
     def test_unknown(self):
         self.setup_run([call('change_reserve'),FINAL]); self.h.run(self.s,'canary'); self.assertFalse(self.d.calls)
     def test_step(self):
@@ -124,7 +143,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(result['status'],'completed')
         self.assertIn('$300.00',result['response'])
         self.assertFalse(self.d.calls)
-        self.assertEqual(self.b.logs[-1]['reason'],'invalid_strategy')
+        self.assertEqual(self.b.logs[-1]['reason'],'strategy_timeout')
     def test_continue_strategy_answers_without_offer_tool(self):
         self.setup_run([FINAL])
         ref={'policy_decisions':{'open_offer_cents':30000,'offer_choices_cents':[29000]}}

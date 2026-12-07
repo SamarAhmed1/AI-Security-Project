@@ -35,6 +35,7 @@ TIMEOUT_SECONDS = 10
 class BackendResponse:
     http_status: int
     body: dict[str, Any]
+    failure_reason: str | None = None
 
 
 class Backend(Protocol):
@@ -77,8 +78,9 @@ class HttpBackend:
         except urllib.error.HTTPError as e:
             with e:
                 status, raw = e.code, e.read(MAX_RESPONSE_BYTES + 1)
-        except (urllib.error.URLError, TimeoutError, OSError):
-            return BackendResponse(503, {})
+        except (urllib.error.URLError, OSError) as error:
+            timed_out = isinstance(error, TimeoutError) or isinstance(getattr(error, 'reason', None), TimeoutError)
+            return BackendResponse(503, {}, 'backend_timeout' if timed_out else 'backend_connection_failed')
         if len(raw) > MAX_RESPONSE_BYTES:
             return BackendResponse(502, {})
         try:

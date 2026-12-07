@@ -382,8 +382,12 @@ function AdminControls({ ctx }: { ctx: Context }) {
 function Audit({ ctx }: { ctx: Context }) {
   const [page, setPage] = useState(0)
   const [kind, setKind] = useState('')
-  const resource = useResource<AuditEntry[]>(paged(`/admin/events${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`, page), ctx.revision, ctx.expired)
-  return <section className="panel"><div className="section-heading"><div><h3>Audit trail</h3><p className="hint">Redacted actions and policy outcomes, in record order.</p></div><form className="inline-form" onSubmit={event => { event.preventDefault(); setKind(String(new FormData(event.currentTarget).get('kind') || '').trim()); setPage(0) }}><label>Event type<input name="kind" maxLength={80} placeholder="All event types" /></label><button className="secondary">Filter events</button></form></div>
+  const [alertsOnly, setAlertsOnly] = useState(false)
+  const params = new URLSearchParams()
+  if (kind) params.set('kind', kind)
+  if (alertsOnly) params.set('alerts', 'true')
+  const resource = useResource<AuditEntry[]>(paged(`/admin/events?${params}`, page), ctx.revision, ctx.expired, alertsOnly ? 5000 : undefined)
+  return <section className="panel"><div className="section-heading"><div><h3>Audit trail</h3><p className="hint">{alertsOnly ? 'Monitoring alerts, newest first.' : 'Redacted actions and policy outcomes, in record order.'}</p><button type="button" className="secondary" aria-pressed={alertsOnly} onClick={() => { setAlertsOnly(!alertsOnly); setPage(0) }}>{alertsOnly ? 'Show all events' : 'Show monitoring alerts'}</button></div><form className="inline-form" onSubmit={event => { event.preventDefault(); setKind(String(new FormData(event.currentTarget).get('kind') || '').trim()); setPage(0) }}><label>Event type<input name="kind" maxLength={80} placeholder="All event types" /></label><button className="secondary">Filter events</button></form></div>
     <ResourceState resource={resource}>{resource.data?.length === 0 && <Empty>No matching audit events.</Empty>}<div className="audit-list">{resource.data?.map(entry => <details key={entry.id}><summary><span>#{entry.id} · {title(entry.kind)}</span><time dateTime={entry.created_at}>{date(entry.created_at)}</time></summary><dl className="audit-fields">{Object.entries(entry.details).map(([key, value]) => <div key={key}><dt>{title(key)}</dt><dd>{typeof value === 'object' && value !== null ? Object.entries(value).map(([name, field]) => `${title(name)}: ${String(field)}`).join(' · ') : String(value)}</dd></div>)}<div><dt>Previous hash</dt><dd className="hash">{entry.previous_hash}</dd></div><div><dt>Entry hash</dt><dd className="hash">{entry.entry_hash}</dd></div></dl></details>)}</div><Pager page={page} count={resource.data?.length || 0} setPage={setPage} /></ResourceState>
   </section>
 }

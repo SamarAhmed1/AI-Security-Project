@@ -94,7 +94,9 @@ def agent_only(request: Request, authorization: str | None = Header(default=None
             offer = db.get(Offer, int(request.path_params['oid']))
             require(offer)
             target = offer.negotiation_id
-        require(target is not None and int(target) == negotiation.id)
+        if target is None or int(target) != negotiation.id:
+            request.state.tool_denial_reason = 'scope_mismatch'
+            raise ValueError('Invalid capability')
     except (jwt.PyJWTError, ValueError, TypeError, KeyError):
         raise HTTPException(403, 'Invalid negotiation scope or credential') from None
     db.info['actor'] = {'kind':'agent', 'run_id':run.id, 'negotiation_id':negotiation.id}

@@ -1,9 +1,9 @@
 """Internal HTTP service. Requires backend-issued run credentials and service auth."""
-import os, json, hmac, asyncio, logging
+import os, json, hmac, asyncio, logging, time
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
-from harness import Harness, Scope
+from harness import Harness, Scope, report_audit
 from openai_model import model_from_env
 
 class BackendHTTP:
@@ -78,8 +78,17 @@ class Poller:
                         or 'accept_deal' not in state.get('allowed_tools', [])):
                     result = {'status': 'closing_not_permitted'}
                 else:
-                    result = self.agent.dispatcher.call(scope, 'accept_deal', {'offer_id': str(offer_id)},
-                                                        'close-' + scope.run_id, 30)
+                    call_id = 'close-' + scope.run_id
+                    event = {'call_id': call_id, 'tool': 'accept_deal'}
+                    self.agent.backend.audit(scope, {**event, 'status': 'requested'})
+                    started = time.monotonic()
+                    try:
+                        result = self.agent.dispatcher.call(scope, 'accept_deal', {'offer_id': str(offer_id)}, call_id, 30)
+                    except Exception as error:
+                        report_audit(self.agent.backend, scope, {**event, 'status': 'execution_unknown',
+                                     'reason': 'dispatch_timeout' if isinstance(error, TimeoutError) else 'dispatch_failure',
+                                     'elapsed_ms': round((time.monotonic()-started)*1000)})
+                        result = {'status': 'execution_unknown'}
             elif ctx.get('buyer_message'):
                 result = self.agent.run(scope, ctx['buyer_message'])
                 if result.get('status') != 'completed':
@@ -91,7 +100,6 @@ class Poller:
         logging.getLogger(__name__).info('Agent run result=%s', result.get('status'))
         return result
     def forever(self, interval=1.0):
-        import time
         while True:
             try:
                 if self.once() is None: time.sleep(interval)

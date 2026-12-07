@@ -51,6 +51,10 @@ _MAX_CREDENTIAL_LEN = 4096
 class DispatchError(Exception):
     """Configuration or transport failure: surfaced to the harness as an MCP error."""
 
+    def __init__(self, message, *, stage='error'):
+        super().__init__(message)
+        self.stage = stage
+
 
 def fingerprint(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
@@ -105,6 +109,9 @@ class Dispatcher:
         try:
             stage, result = self._dispatch(tool_name, args, credential, service_key, call_id, fp, request_id)
             return result
+        except DispatchError as error:
+            stage = error.stage
+            raise
         finally:
             log.info(
                 _canonical(
@@ -112,7 +119,7 @@ class Dispatcher:
                         "event": "tool_call",
                         "request_id": request_id,
                         "call_id": call_id if isinstance(call_id, str) and _CALL_ID.fullmatch(call_id) else None,
-                        "tool": tool_name if tool_name in TOOLS else "<unknown>",
+                        "tool": tool_name if isinstance(tool_name, str) and tool_name in TOOLS else "<unknown>",
                         "credential_fp": fp[:16],
                         "args_sha256": fingerprint(_canonical(args)) if args is not None else None,
                         "stage": stage,
@@ -188,7 +195,8 @@ class Dispatcher:
             raise DispatchError("backend refused the MCP service key")
         # 5xx, timeout, oversized answer: the write may or may not have
         # happened, so the harness must stop rather than retry.
-        raise DispatchError(f"backend unavailable ({resp.http_status})")
+        raise DispatchError(f"backend unavailable ({resp.http_status})",
+                            stage=resp.failure_reason or "backend_execution_unknown")
 
     @staticmethod
     def _receipt(tool: str, body: dict[str, Any]) -> dict[str, Any] | None:

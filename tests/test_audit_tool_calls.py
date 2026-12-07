@@ -2,10 +2,11 @@
 result, policy decision and timestamp, including denied and replayed calls.
 
 Threats: R-01 (repudiation of agent actions), BO4 (every discount recorded with why)."""
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Event
+from app.models import AgentRun, Event, Offer
 from test_agent_business_security import P, advance_cooldown, claim, human, quote, start, tool
 from test_buyer_bid import say
 
@@ -126,3 +127,68 @@ def test_schema_denial_has_scope_but_does_not_echo_unvalidated_arguments(raw_cli
     assert entry['reason'] == 'invalid_request' and entry['step'] == 'negotiating'
     assert entry['run_id'] == envelope['run_id'] and entry['message_id']
     assert invalid not in json.dumps(entry) and 'arguments' not in entry
+
+
+def test_scope_denials_correlate_and_alert_once_at_rejection_threshold(raw_client, database_engine):
+    c = raw_client
+    nid = start(c, database_engine)
+    say(c, database_engine, nid, 'Please discuss the terms.')
+    envelope = claim(c)
+    for attempt in range(4):
+        key = f'scope-test-{attempt}'
+        response = tool(c, envelope, f'/internal/negotiations/{nid + 1000}/tools/make_offer',
+                        {'price_cents': 30000}, key=key)
+        assert response.status_code == 403
+        entry = events(database_engine, 'tool_denied')[-1]
+        assert (entry['call_id'], entry['negotiation_id'], entry['reason']) == (key, nid, 'scope_mismatch')
+    with Session(database_engine) as db:
+        assert db.get(AgentRun, envelope['run_id']).status == 'revoked'
+        assert db.scalar(select(Offer).where(Offer.negotiation_id == nid)) is None
+
+    human(c, database_engine, 3)
+    response = c.get(P + '/admin/events', params={'alerts': 'true'})
+    assert response.status_code == 200
+    alerts = response.json()
+    threshold = [event for event in alerts if event['kind'] == 'agent_rejection_threshold_reached']
+    assert len(threshold) == 1 and threshold[0]['details']['rejected_count'] == 3
+    assert all(event['details']['alert'] for event in alerts)
+    assert alerts == sorted(alerts, key=lambda event: event['id'], reverse=True)
+
+
+def test_unexpected_tool_error_is_audited_without_exception_text(raw_client, database_engine, monkeypatch):
+    from app.services import workflow
+    c = raw_client
+    nid = start(c, database_engine)
+    say(c, database_engine, nid, 'Please discuss the terms.')
+    envelope = claim(c)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('PRIVATE-FAILURE-DATA')
+
+    monkeypatch.setattr(workflow, 'create_offer', fail)
+    with pytest.raises(RuntimeError, match='PRIVATE-FAILURE-DATA'):
+        tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer',
+             {'price_cents': 30000}, key='failed-call-001')
+    event = events(database_engine, 'tool_failed')[-1]
+    assert event['call_id'] == 'failed-call-001'
+    assert event['reason'] == 'unexpected_backend_failure' and event['status'] == 500
+    assert event['negotiation_id'] == nid and event['alert']
+    assert 'PRIVATE-FAILURE-DATA' not in str(event)
+    with Session(database_engine) as db:
+        assert db.scalar(select(Offer).where(Offer.negotiation_id == nid)) is None
+
+
+def test_side_effect_budget_reports_specific_reason(raw_client, database_engine):
+    c = raw_client
+    nid = start(c, database_engine)
+    say(c, database_engine, nid, 'Please discuss the terms.')
+    envelope = claim(c)
+    with Session(database_engine) as db:
+        db.get(AgentRun, envelope['run_id']).effects = 2
+        db.commit()
+    response = tool(c, envelope, f'/internal/negotiations/{nid}/tools/make_offer',
+                    {'price_cents': 30000}, key='budget-call-001')
+    assert response.status_code == 429
+    event = events(database_engine, 'tool_denied')[-1]
+    assert event['reason'] == 'side_effect_budget_exhausted' and event['alert']
+    assert event['call_id'] == 'budget-call-001'

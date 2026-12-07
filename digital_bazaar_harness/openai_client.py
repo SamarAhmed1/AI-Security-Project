@@ -14,6 +14,10 @@ class OpenAIError(RuntimeError):
     """Contains a safe status only, never a key, request body or provider error body."""
 
 
+class OpenAITimeout(OpenAIError, TimeoutError):
+    """The model request exceeded its configured timeout."""
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, message, headers, new_url):
         return None
@@ -95,7 +99,9 @@ class ResponsesAPI:
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as error:
             raise OpenAIError(f'OpenAI API returned HTTP {error.code}; check API billing, key and model access') from None
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, OSError) as error:
+            if isinstance(error, TimeoutError) or isinstance(getattr(error, 'reason', None), TimeoutError):
+                raise OpenAITimeout('OpenAI API request timed out') from None
             raise OpenAIError('OpenAI API connection failed') from None
         if len(raw) > MAX_RESPONSE_BYTES:
             raise OpenAIError('OpenAI response exceeded the size limit')

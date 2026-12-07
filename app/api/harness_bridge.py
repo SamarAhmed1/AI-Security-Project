@@ -95,6 +95,7 @@ class AuditEvent(BaseModel):
     status: str = Field(min_length=1, max_length=40, pattern=r'^[a-z_]+$')
     reason: str | None = Field(default=None, max_length=40, pattern=r'^[a-z_]+$')
     manifest: dict | None = None
+    elapsed_ms: int | None = Field(default=None, ge=0, le=3600000)
     model: str | None = Field(default=None, max_length=120, pattern=r'^[A-Za-z0-9_.:/-]+$')
 
 
@@ -239,7 +240,11 @@ def audit(body: AuditIn, request: Request, db=Depends(db_session),
     manifest = event.manifest or {}
     record(db, 'harness_tool_event', run_id=run.id, negotiation_id=negotiation.id, call_id=event.call_id,
            tool=event.tool if event.tool in TOOL_NAMES else 'unknown', status=event.status, reason=event.reason,
-           model=event.model,
+           model=event.model, elapsed_ms=event.elapsed_ms,
+           alert=event.status == 'execution_unknown' or event.reason in {
+               'tool_call_budget_exhausted', 'side_effect_budget_exhausted', 'run_timeout',
+               'dispatch_timeout', 'strategy_timeout',
+           },
            manifest_hash=fingerprint(manifest),
            rag_chunks=[c.get('chunk_id') for c in manifest.get('rag', {}).get('chunks', []) if isinstance(c, dict)][:10])
     db.commit()

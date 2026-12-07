@@ -4,6 +4,17 @@ from dataclasses import dataclass
 from typing import Protocol
 from urllib.request import Request, urlopen
 
+def report_audit(backend, scope, event):
+    """Preserve terminal telemetry when the run or audit endpoint is unavailable."""
+    try:
+        backend.audit(scope, event)
+    except Exception:
+        safe = {key: event[key] for key in ('call_id', 'tool', 'status', 'reason', 'elapsed_ms') if key in event}
+        logging.getLogger(__name__).warning('Harness audit fallback %s', json.dumps({
+            **safe, 'run_id': scope.run_id, 'negotiation_id': scope.negotiation_id,
+        }))
+
+
 STEPS = {
     'qa': {'escalate_to_seller','update_listing'},
     'negotiating': {'make_offer','create_bundle','escalate_to_seller','update_listing'},
@@ -288,8 +299,12 @@ class Harness:
         with self._lock:
             if key in self._active: return {'status':'busy'}
             self._active.add(key)
+        started = time.monotonic()
         try: return self._run(scope,buyer_message)
         except Exception as error:
+            reason = 'run_timeout' if isinstance(error, TimeoutError) else 'run_failure'
+            report_audit(self.backend, scope, {'call_id': 'run-' + scope.run_id, 'status': 'failed',
+                         'reason': reason, 'elapsed_ms': round((time.monotonic()-started)*1000)})
             logging.getLogger(__name__).warning('Agent run failed (%s)', type(error).__name__)
             return {'status':'error','response':'Negotiation temporarily unavailable.'}
         finally:
@@ -396,8 +411,9 @@ class Harness:
                 except Exception as error:
                     logging.getLogger(__name__).warning('Strategy selection failed (%s)', type(error).__name__)
                     action = 'hold'  # no price-changing action on invalid/unavailable strategy
-                    self.backend.audit(scope,{'call_id':uuid.uuid4().hex,'tool':'make_offer',
-                                              'status':'blocked','reason':'invalid_strategy'})
+                    reason = 'strategy_timeout' if isinstance(error, TimeoutError) else 'invalid_strategy'
+                    report_audit(self.backend,scope,{'call_id':uuid.uuid4().hex,'tool':'make_offer',
+                                 'status':'blocked','reason':reason})
                 remaining(); self._state(scope)
                 logging.getLogger(__name__).info('Negotiation tactic=%s', action)
                 if action=='hold':
@@ -449,15 +465,23 @@ class Harness:
                     self.backend.audit(scope,{'call_id':call_id,'tool':name,'status':'blocked','reason':'duplicate'})
                     return {'status':'duplicate_call'}
                 seen.add(signature)
-                if effects>=2: raise ValueError('budget')
             except (ValueError,PermissionError):
                 rejected+=1; result={'status':'rejected'}
-                self.backend.audit(scope,{'call_id':call_id,'tool':safe_name,'status':'blocked'})
+                self.backend.audit(scope,{'call_id':call_id,'tool':safe_name,'status':'blocked',
+                                          'reason':'validation_or_policy'})
             else:
+                if effects>=2:
+                    report_audit(self.backend,scope,{'call_id':call_id,'tool':safe_name,'status':'blocked',
+                                 'reason':'side_effect_budget_exhausted'})
+                    return {'status':'tool_limit'}
                 effects+=1
-                try: result=receipt(self.dispatcher.call(scope,name,args,call_id,remaining()))
-                except Exception:
-                    self.backend.audit(scope,{'call_id':call_id,'tool':name,'status':'execution_unknown'})
+                timeout = remaining()
+                dispatched_at = time.monotonic()
+                try: result=receipt(self.dispatcher.call(scope,name,args,call_id,timeout))
+                except Exception as error:
+                    report_audit(self.backend,scope,{'call_id':call_id,'tool':name,'status':'execution_unknown',
+                                 'reason':'dispatch_timeout' if isinstance(error, TimeoutError) else 'dispatch_failure',
+                                 'elapsed_ms':round((time.monotonic()-dispatched_at)*1000)})
                     return {'status':'execution_unknown'}  # never retry an ambiguous write
                 if name=='escalate_to_seller' and result['status']=='escalated':
                     # Backend already committed a fixed buyer-visible acknowledgement
@@ -476,4 +500,6 @@ class Harness:
             if rejected>=3:
                 self.backend.escalate_only(scope)
                 return {'status':'escalate_only'}
+        report_audit(self.backend,scope,{'call_id':'run-' + scope.run_id,'status':'blocked',
+                     'reason':'tool_call_budget_exhausted'})
         return {'status':'tool_limit'}

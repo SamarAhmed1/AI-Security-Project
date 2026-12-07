@@ -8,7 +8,7 @@ from sqlalchemy import select, text, func
 from ..models import AgentRun, IdempotencyRecord, Listing, Message, Negotiation, Offer, SecurityNotice, SellerRule, Settings, now
 from ..security.agent_identity import TOOLS_BY_STATE, sign_run
 from ..security.authentication import utc
-from .audit import fingerprint, lock_market, record
+from .audit import fingerprint, lock_market, record, tool_call_id
 from . import policy_engine as policy
 
 
@@ -92,6 +92,10 @@ def reject_run(db,run,negotiation):
         return
     negotiation.rejected_tools+=1
     if negotiation.rejected_tools>=3:
+        if negotiation.rejected_tools == 3:
+            record(db, 'agent_rejection_threshold_reached', alert=True,
+                   run_id=run.id, negotiation_id=negotiation.id, rejected_count=3,
+                   action='revoke_runs_and_request_seller_review')
         from .workflow import close_open_offers, publish_seller_review_notice
         if negotiation.state!='escalated':
             publish_seller_review_notice(db,negotiation.id)
@@ -135,16 +139,24 @@ def execute(db,context,tool,body,model,operation):
     input_hash=fingerprint([request.url.path,values])
     step=negotiation.state  # negotiation step when the call arrived (TOOLS_BY_STATE scope)
     arguments=audit_arguments(values,request.path_params)
+    correlation = {
+        'call_id': tool_call_id(request), 'buyer_id': negotiation.buyer_id,
+        'seller_id': negotiation.seller_id, 'listing_id': negotiation.listing_id,
+    }
     price_basis=None  # for offers: 'ladder' or 'buyer_bid' (BO4: why a discount was offered)
     record_key=fingerprint(['agent',run.id,key])
     cached=db.get(IdempotencyRecord,record_key)
 
-    def denied(error):
-        reject_run(db,run,negotiation)
-        record(db,'tool_denied',run_id=run.id,negotiation_id=negotiation.id,tool=tool,step=step,
-               decision='denied',reason=str(error.detail)[:160],arguments=arguments,
-               argument_hash=input_hash,status=error.status_code,message_id=run.message_id,
-               credential_hash=run.credential_hash)
+    def denied(error, *, reason=None, alert=False):
+        failed = error.status_code >= 500
+        if not failed:
+            reject_run(db,run,negotiation)
+        record(db,'tool_failed' if failed else 'tool_denied',
+               run_id=run.id,negotiation_id=negotiation.id,tool=tool,step=step,
+               decision='failed' if failed else 'denied',reason=reason or (
+                   'integration_failure' if failed else str(error.detail)[:160]),
+               arguments=arguments, argument_hash=input_hash,status=error.status_code,
+               message_id=run.message_id,credential_hash=run.credential_hash,alert=alert or failed,**correlation)
         request.state.audit_logged=True
         db.commit()
         raise error
@@ -158,7 +170,7 @@ def execute(db,context,tool,body,model,operation):
         record(db,'tool_replayed',run_id=run.id,negotiation_id=negotiation.id,tool=tool,step=step,
                decision='replayed',arguments=arguments,result_hash=fingerprint(cached.response),
                argument_hash=input_hash,message_id=run.message_id,
-               credential_hash=run.credential_hash)
+               credential_hash=run.credential_hash,**correlation)
         db.commit()
         if '_denied' in cached.response:
             raise HTTPException(cached.response['_denied'],cached.response['detail'])
@@ -167,7 +179,8 @@ def execute(db,context,tool,body,model,operation):
     run.calls+=1
     if run.calls>8 or run.effects>=2:
         run.status='revoked'
-        denied(HTTPException(429,'Run tool budget exceeded'))
+        reason = 'tool_call_budget_exhausted' if run.calls>8 else 'side_effect_budget_exhausted'
+        denied(HTTPException(429,'Run tool budget exceeded'), reason=reason, alert=True)
     if input_hash==run.last_call_hash:
         run.status='revoked'
         denied(HTTPException(409,'Repeated identical tool call stopped the run'))
@@ -211,7 +224,7 @@ def execute(db,context,tool,body,model,operation):
             record(db,'tool_allowed',run_id=run.id,negotiation_id=negotiation.id,tool=tool,step=step,
                    decision='allowed',arguments=arguments,argument_hash=input_hash,
                    result_hash=fingerprint(output),message_id=run.message_id,
-                   credential_hash=run.credential_hash,**details)
+                   credential_hash=run.credential_hash,**correlation,**details)
             db.add(IdempotencyRecord(id=record_key,request_hash=input_hash,response=output))
             if tool=='accept_deal': run.status='completed'
         db.commit()
