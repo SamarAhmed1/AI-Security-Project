@@ -218,6 +218,19 @@ def test_confirmation_is_backend_only_single_use_and_payment_idempotent(raw_clie
         assert db.get(Listing,1).stock==0
         assert db.get(Deal,deal['id']).status=='completed'
 
+        entries = list(db.scalars(select(Event).order_by(Event.id)))
+        confirmation = next(entry for entry in entries if entry.kind == 'buyer_confirmation')
+        acceptance = next(entry for entry in entries if entry.kind == 'tool_allowed'
+                          and entry.details.get('tool') == 'accept_deal')
+        escrow = next(entry for entry in entries if entry.kind == 'escrow_completed')
+        assert confirmation.id < acceptance.id and confirmation.id < escrow.id
+        assert confirmation.details['actor']['id'] == 1
+        assert confirmation.details['offer_id'] == acceptance.details['arguments']['offer_id'] == oid
+        assert confirmation.details['deal_id'] == escrow.details['deal_id'] == deal['id']
+        assert confirmation.details['terms_hash'] == escrow.details['terms_hash']
+        assert acceptance.details['run_id'] == envelope['run_id']
+        assert audit.verify(db)['valid'] is True
+
 
 def test_expired_consent_cannot_charge_and_buyer_can_reconfirm(raw_client,database_engine):
     c=raw_client;nid=start(c,database_engine);oid,_=quote(c,database_engine,nid)

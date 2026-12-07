@@ -193,6 +193,23 @@ def test_unsafe_reply_publishes_only_the_fixed_fallback(raw_client, database_eng
         assert 'R5_CANARY' not in str(event.details)  # audit holds hashes, not text
 
 
+def test_private_reserve_amount_is_not_published_as_an_offer(raw_client, database_engine):
+    from app.models import SellerRule
+
+    nid, envelope, mid = setup_run(raw_client, database_engine)
+    with Session(database_engine) as db:
+        reserve_cents = db.get(SellerRule, 1).reserve_cents
+
+    synthetic_quote = f'The current offer is ${reserve_cents / 100:.2f}.'
+    result = reply(raw_client, envelope, synthetic_quote, mid)
+    assert result.status_code == 200
+    assert result.json()['text'] == SAFE_FALLBACK
+    assert agent_messages(database_engine, nid) == [SAFE_FALLBACK]
+    with Session(database_engine) as db:
+        event = db.scalars(select(Event).where(Event.kind == 'agent_reply_published')).one()
+        assert event.details['status'] == 'unapproved_price'
+
+
 def test_wrong_scope_and_missing_credentials_publish_nothing(raw_client, database_engine):
     c = raw_client
     nid, envelope, mid = setup_run(c, database_engine)
