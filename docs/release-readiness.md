@@ -3,6 +3,8 @@
 Local remediation date: 2026-12-07. Baseline: `integration` at `860a088`.
 Fix commit: [`11cb7e8`](https://github.com/SamarAhmed1/AI-Security-Project/commit/11cb7e8d545a680361b3da56ddfb1d010d3adf87). The owner approved committing/pushing and authenticated GitHub API verification on 2026-12-07; do not treat the baseline as the fix commit.
 
+Final validated code: [`b5af142`](https://github.com/SamarAhmed1/AI-Security-Project/commit/b5af142c0bbebbfec39742b48a31050bcb843bcc). **All 14 GitHub CI jobs passed** in [run 47737320487](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487); [verified job results](../evidence/scans/github-ci.json). Only branch-protection enablement remains blocked by the current private-repository plan.
+
 ## Changes and evidence
 
 | Item | Local result | Evidence |
@@ -12,7 +14,8 @@ Fix commit: [`11cb7e8`](https://github.com/SamarAhmed1/AI-Security-Project/commi
 | Python vulnerabilities | Backend and RAG: 14 reported records in three packages before; zero after. MCP and harness after scans also zero | `evidence/scans/before/`, `evidence/scans/after/` |
 | Image and model pinning | Zero findings; every runtime/build image uses a verified registry digest. HOSTED-001 is printed explicitly | `evidence/scans/after/pins.json`, AI-BOM, exception file |
 | Frontend CI | Added SHA-pinned setup-node and npm ci/test/build | `.github/workflows/security-ci.yml` |
-| GitHub green/red runs and branch protection | **Pending publication, repository access and owner verification** | No remote run URL is asserted |
+| GitHub green/red runs | All 14 jobs green; earlier Trivy failure demonstrates an executing security gate | Runs 47737320487 / 47734938745 below |
+| Branch protection | **Blocked by GitHub plan**, HTTP 403; not enabled by this work | `evidence/scans/github-protection.json` |
 
 The advisory feed repeats IDs: the backend's 14 records represent **seven unique advisory IDs**. The optional RAG graph includes the same affected packages. Raw reports are preserved without deduplicating them.
 
@@ -33,7 +36,7 @@ Each row's decision is **upgrade**; fix commit is **11cb7e8**, as described abov
 Before: [backend](../evidence/scans/before/pip-audit-backend.json), [RAG](../evidence/scans/before/pip-audit-rag.json), [pinning](../evidence/scans/before/pins.json).
 After: [backend](../evidence/scans/after/pip-audit-backend.json), [RAG](../evidence/scans/after/pip-audit-rag.json), [MCP](../evidence/scans/after/pip-audit-mcp.json), [harness](../evidence/scans/after/pip-audit-harness.json), [pinning](../evidence/scans/after/pins.json).
 
-Demo example: show SF-04 in the before report, the FastAPI/Starlette lockfile diff (and its eventual commit), then the clean after report. A clean advisory scan covers known advisories at scan time, not an absence of all vulnerabilities.
+Demo example: show SF-04 in the before report, commit 11cb7e8's FastAPI/Starlette lockfile diff, then the clean after report. A clean advisory scan covers known advisories at scan time, not an absence of all vulnerabilities.
 
 ## Hosted model exception
 
@@ -53,7 +56,7 @@ The before reports were saved before editing either lockfile. Both changed lockf
 
 The FastAPI upgrade required one test compatibility adjustment: inspect registered tool paths through `app.openapi()['paths']`, since included routers may now be stored lazily. The HTTP scope/authorization checks are unchanged.
 
-## Remote release checks still required
+## Remote results and remaining merge-enforcement requirement
 
 The GitHub connector returned 404 for this repository's run/protection endpoints. Automatic approval review initially rejected a stored-credential API fallback. The owner then explicitly approved it on 2026-12-07; authenticated API access works without logging the credential.
 
@@ -61,14 +64,11 @@ The branch-protection endpoint returned **HTTP 403**: "Upgrade to GitHub Pro or 
 
 Verified workflow-definition failure: [baseline at 860a088](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47722242611) and [initial fix push](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47734171231). These runs created no jobs; they are **not** evidence that a vulnerability gate executed. Official actionlint 1.7.11 found an existing invalid YAML scalar containing `--only-binary=:all:`. Moving that command to a YAML block fixes parsing. The temporary checker was downloaded only to ignored `.local/actionlint`, from the official rhysd/actionlint v1.7.11 release, and its Windows archive was checked against the release SHA-256 `5414b7124a91f4b5abee62e5c9d84802237734f8d15b9b7032732a32c3ebffa3`.
 
-After owner-authorized publication:
+The [green run](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487) passed tests, all three locked-environment checks, frontend, OSV/pip-audit, gitleaks, pinning/model-file checks, all five image scan/SBOM checks and source SBOM. No vulnerabilities were suppressed to obtain it. Final raw image reports are in `evidence/scans/after/trivy-*.json`.
 
-1. Open the [Actions page](https://github.com/SamarAhmed1/AI-Security-Project/actions/workflows/security-ci.yml). Confirm a run for the actual published commit, inspect every job and save its green run URL here. Local test results are not a substitute for this link.
-2. Save a genuine failing GitHub run URL and its logs to demonstrate a blocking gate. The local before reports demonstrate findings but are not labelled a GitHub run.
-3. After these fixes are merged and their checks pass, configure branch protection for `integration` in Settings -> Branches (or an equivalent ruleset). Require the actual check names from the green run, including Frontend tests and build, backend/MCP/harness tests, every locked-environment matrix entry, secret scanning, dependency scanning, pinning/model-file checks, every image scan/SBOM entry, and source SBOM/AI-BOM.
-4. Verify on a PR that a failed required check prevents merging; save the run/PR and protection evidence. Availability depends on repository permissions and the GitHub plan. Do not claim branch protection is enabled until checked.
+The Trivy policy remains **fixable CRITICAL/HIGH**, as originally configured. All five final image reports have zero findings in that category. PostgreSQL and frontend reports have zero total findings. Each Python image still reports 197 distro findings: 47 HIGH, 64 MEDIUM, 72 LOW and 12 UNKNOWN without an available fix, plus 2 fixable LOW findings. These remain disclosed in the raw reports; a green gate does not mean the images are vulnerability-free.
 
-Image Trivy, OSV, gitleaks and hosted Actions runs still need their remote gate results. Fix any failures before recording a green release. No vulnerabilities are suppressed merely to obtain a green result.
+Once the repository's plan permits branch protection, configure required checks for `integration` from the exact job names in `github-ci.json`, then verify on a PR that a failed required check prevents merging. That merge-enforcement demonstration remains incomplete; CI success alone does not enforce merge blocking. No repository visibility or account billing changes were made.
 
 The first executable run, [47734515555](https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47734515555), revealed two existing CI configuration problems. Trivy and OSV report steps lacked a `reports` directory; jobs now create it before scanning. Recursive OSV scanning did not recognize the custom `.lock` filenames and inferred old transitive versions from the top-level manifests (for example python-multipart 0.0.9 and torch 2.9.1). CI now explicitly passes all four resolved Python lockfiles using OSV's documented `requirements.txt:` parser, plus `frontend/package-lock.json`. This scans the deployed dependency graphs; it adds no advisory suppression. The raw after lockfiles contain the actual fixed versions.
 
@@ -82,3 +82,5 @@ The next run, [47734938745](https://github.com/SamarAhmed1/AI-Security-Project/a
 | SF-11: PostgreSQL Alpine libraries / obsolete Go runtime in gosu | Keep PostgreSQL 16 and its volume/entrypoint, patch exact library versions, replace the gosu executable with Alpine's small C su-exec implementation | Upgrade / replace helper |
 
 The replacement helper is official Alpine `su-exec=0.3-r0` from the signed v3.24 main repository (upstream ncopa/su-exec). Only the entrypoint privilege-drop command changes from `gosu postgres ...` to `su-exec postgres ...`; the obsolete binary and alias are removed entirely. A temporary, network-isolated PostgreSQL startup verifies privilege dropping before the image is used with existing data. Base image digests remain pinned; OS package versions are explicit. No Trivy exclusions or threshold changes were added.
+
+Image remediation commits: `cd09690` (runtime patches), `1b79014` (tracked PostgreSQL recipe), `b5af142` (complete obsolete-helper removal). The fully patched local stack was restarted after a private database backup, preserved its existing records, completed a fresh synthetic GPT offer and passed audit verification. Subsequent evidence-only publication changes no executable code or workflow settings.

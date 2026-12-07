@@ -1,0 +1,12 @@
+{
+  "http_status": 403,
+  "response": {
+    "message": "Upgrade to GitHub Pro or make this repository public to enable this feature.",
+    "documentation_url": "https://docs.github.com/rest/branches/branch-protection#get-branch-protection",
+    "status": "403"
+  },
+  "repository": "SamarAhmed1/AI-Security-Project",
+  "branch": "integration",
+  "verified_at_utc": "2026-12-07T02:44:55.430209+00:00",
+  "changes_made": false
+}

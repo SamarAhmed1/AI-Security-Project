@@ -9,6 +9,10 @@
     "mcp_server/requirements.lock": "0198386ab4ae5a81673a252881efb1f5ca1cc3705d75e2bc55fe72f80e12186e",
     "digital_bazaar_harness/requirements.lock": "f548e9ff7ce8069427292051e3d40e632d46693d9c238fb38e6e84e667f598a5"
   },
-  "remote_ci": "pending; no push authorized",
-  "hosted_model_exception": "HOSTED-001 (explicit owner approval; expires 2027-01-07)"
+  "remote_ci": "success: 14/14 jobs",
+  "hosted_model_exception": "HOSTED-001 (explicit owner approval; expires 2027-01-07)",
+  "validated_code_commit": "b5af142c0bbebbfec39742b48a31050bcb843bcc",
+  "github_ci_run": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487",
+  "branch_protection": "blocked: GitHub requires Pro for this private repository",
+  "final_verified_at_utc": "2026-12-07T02:48:01.661195+00:00"
 }

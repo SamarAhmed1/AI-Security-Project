@@ -1,0 +1,108 @@
+{
+  "id": 47737320487,
+  "head_sha": "b5af142c0bbebbfec39742b48a31050bcb843bcc",
+  "status": "completed",
+  "conclusion": "success",
+  "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487",
+  "verified_at_utc": "2026-12-07T02:47:15.043709+00:00",
+  "jobs": [
+    {
+      "id": 146360289275,
+      "name": "Pinning and model-file checks",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289275"
+    },
+    {
+      "id": 146360289462,
+      "name": "Locked environment (harness)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289462"
+    },
+    {
+      "id": 146360289510,
+      "name": "Secret scanning (gitleaks)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289510"
+    },
+    {
+      "id": 146360289512,
+      "name": "Image scan + SBOM (harness)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289512"
+    },
+    {
+      "id": 146360289529,
+      "name": "Dependency scanning (OSV-Scanner, pip-audit)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289529"
+    },
+    {
+      "id": 146360289559,
+      "name": "Source SBOM + AI-BOM",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289559"
+    },
+    {
+      "id": 146360289574,
+      "name": "Frontend tests and build",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289574"
+    },
+    {
+      "id": 146360289587,
+      "name": "Image scan + SBOM (mcp)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289587"
+    },
+    {
+      "id": 146360289589,
+      "name": "Tests (backend, MCP, harness)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289589"
+    },
+    {
+      "id": 146360289592,
+      "name": "Image scan + SBOM (db)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289592"
+    },
+    {
+      "id": 146360289599,
+      "name": "Image scan + SBOM (frontend)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289599"
+    },
+    {
+      "id": 146360289626,
+      "name": "Locked environment (backend)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289626"
+    },
+    {
+      "id": 146360289638,
+      "name": "Image scan + SBOM (backend)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289638"
+    },
+    {
+      "id": 146360289726,
+      "name": "Locked environment (mcp)",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/SamarAhmed1/AI-Security-Project/actions/runs/47737320487/job/146360289726"
+    }
+  ]
+}
