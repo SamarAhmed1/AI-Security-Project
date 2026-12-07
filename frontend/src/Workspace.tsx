@@ -13,7 +13,8 @@ const labels: Record<string, string> = { qa: 'Questions & answers', negotiating:
   payment_pending: 'Payment pending', completed: 'Completed', escalated: 'Seller review', cancelled: 'Cancelled',
   open: 'Open', confirmed: 'Confirmed', accepted: 'Accepted', rejected: 'Rejected', superseded: 'Replaced',
   refunded: 'Refunded', active: 'Active', sold: 'Sold out', archived: 'Archived', pending: 'Pending', approved: 'Approved',
-  image_outdated: 'Outdated; upload again', image_shared: 'Shared as description', image_held: 'Held for review' }
+  image_outdated: 'Outdated; upload again', image_shared: 'Shared as description', image_held: 'Held for review',
+  buyer: 'Buyer', seller: 'Seller', standard: 'Standard', free: 'Free', awaiting_delivery: 'Awaiting delivery' }
 const title = (value: string) => labels[value] || value.replaceAll('_', ' ')
 function Badge({ value }: { value: string }) { return <span className={`badge badge-${value}`}>{title(value)}</span> }
 function Empty({ children }: { children: ReactNode }) { return <p className="empty-state">{children}</p> }
@@ -431,15 +432,15 @@ export default function Workspace({ session, listings, starting, clearStarting, 
     } finally { inFlight.current = false; setBusy(false) }
   }
   const ctx: Context = { session, revision, expired, run, fresh }
-  return <section className="workspace" aria-labelledby="workspace-heading"><div className="workspace-heading"><div><p className="eyebrow">{session.user.role.toUpperCase()} WORKSPACE</p><h1 id="workspace-heading">Welcome, {session.user.name}.</h1><p className="hint">Your marketplace activity, all in one place.</p></div><button type="button" className="secondary" disabled={busy} onClick={refresh}>Refresh workspace</button></div>
+  return <section className="workspace" aria-labelledby="workspace-heading"><div className="workspace-heading"><div><p className="eyebrow">My Bazaar · {title(session.user.role)}</p><h1 id="workspace-heading">Welcome back, {session.user.name}</h1><p className="hint">Your marketplace activity, all in one place.</p></div><button type="button" className="secondary" disabled={busy} onClick={refresh}>Refresh workspace</button></div>
     {session.user.role === 'seller' && !fresh && <p className="verification-note">Verify a fresh authenticator code in <a href="#seller-verification" onClick={() => document.getElementById('account-settings')?.setAttribute('open', '')}>Account settings</a> to save listings, rules, proposals or offers.</p>}
-    <nav className="workspace-tabs" aria-label="Workspace sections">{tabs[session.user.role]?.map(item => <button key={item.id} type="button" disabled={busy} aria-current={tab === item.id ? 'page' : undefined} onClick={() => { setTab(item.id); setError(''); setSuccess('') }}>{item.label}</button>)}</nav>
-    {error && <p role="alert" className="error-note">{error}</p>}{success && <p role="status" className="success-note">{success}</p>}
+    <div className="workspace-layout"><nav className="workspace-tabs" aria-label="Workspace sections"><p className="tabs-title">My Bazaar</p>{tabs[session.user.role]?.map(item => <button key={item.id} type="button" disabled={busy} aria-current={tab === item.id ? 'page' : undefined} onClick={() => { setTab(item.id); setError(''); setSuccess('') }}>{item.label}</button>)}</nav>
+    <div className="workspace-main">{error && <p role="alert" className="error-note">{error}</p>}{success && <p role="status" className="success-note">{success}</p>}
     <fieldset className="workspace-body" disabled={busy} aria-busy={busy}>
       {tab === 'conversations' && <Conversations ctx={ctx} listings={listings} starting={starting} clearStarting={clearStarting} />}
       {tab === 'listings' && <SellerListings ctx={ctx} />}{tab === 'proposals' && <Proposals ctx={ctx} />}
       {tab === 'deals' && <Deals ctx={ctx} />}{tab === 'approvals' && <Deals ctx={ctx} approvals />}{tab === 'refunds' && <Refunds ctx={ctx} />}
       {tab === 'controls' && <AdminControls ctx={ctx} />}{tab === 'audit' && <Audit ctx={ctx} />}{tab === 'directory' && <Directory ctx={ctx} />}
-    </fieldset>
+    </fieldset></div></div>
   </section>
 }
