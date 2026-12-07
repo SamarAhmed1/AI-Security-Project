@@ -90,7 +90,7 @@ def test_ladder_price_takes_precedence_when_it_also_matches_buyer_bid(raw_client
     assert events(database_engine, 'tool_allowed')[-1]['price_basis'] == 'ladder'
 
 
-def test_bundle_audit_records_total_ladder_and_listing_ids(raw_client, database_engine):
+def test_bundle_audit_records_total_ladder_and_listing_ids(raw_client, database_engine, bundle_enabled):
     c = raw_client; nid = start(c, database_engine)
     quote(c, database_engine, nid, 58500, ids=[1, 2])
     entry = events(database_engine, 'tool_allowed')[-1]

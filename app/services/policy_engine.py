@@ -119,6 +119,7 @@ def listing_terms(db, negotiation, ids):
         require(listing.seller_id==negotiation.seller_id and listing.stock>0 and listing.status=='active')
         listings.append(listing)
         rules.append(rule)
+    require(len(ids)==1 or all(rule.allow_bundles for rule in rules))
     return listings,rules
 
 

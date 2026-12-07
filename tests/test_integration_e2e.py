@@ -101,7 +101,7 @@ def reply(text):
 
 
 @pytest.fixture
-def stack(raw_client, database_engine, monkeypatch):
+def stack(raw_client, database_engine, monkeypatch, bundle_enabled):
     rag = runtime.configure(sessionmaker(bind=database_engine, expire_on_commit=False), HashEmbedder(), MockVision())
     monkeypatch.setattr(ports, 'agent', ports.QueuedAgent())
 

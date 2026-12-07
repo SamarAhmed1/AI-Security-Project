@@ -143,7 +143,7 @@ def test_near_bid_still_blocked_by_micro_concession_rule(raw_client, database_en
     assert response.status_code == 409, response.text
 
 
-def test_bundle_uses_total_ladder_not_accepted_buyer_bid(raw_client, database_engine):
+def test_bundle_uses_total_ladder_not_accepted_buyer_bid(raw_client, database_engine, bundle_enabled):
     """A single-listing accepted bid cannot unlock a non-ladder bundle price."""
     c = raw_client; nid = start(c, database_engine)
     # The seeded $350 lens would make $290 fail the bundle floor check alone.

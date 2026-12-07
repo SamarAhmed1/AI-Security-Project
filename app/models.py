@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, JSON, LargeBinary, String, Text, func, text
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, JSON, LargeBinary, String, Text, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -80,6 +80,7 @@ class SellerRule(Base):
     reserve_cents: Mapped[int]
     max_discount_percent: Mapped[int]
     free_shipping: Mapped[bool] = mapped_column(default=False)
+    allow_bundles: Mapped[bool] = mapped_column(default=False, server_default=false())
     version: Mapped[int] = mapped_column(default=1)
 
 

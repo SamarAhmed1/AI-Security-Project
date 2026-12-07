@@ -15,6 +15,8 @@ from test_agent_output import reply,run_message_id
 from test_buyer_bid import bridge_context,say
 from test_dual_llm import FakeExtractor
 
+pytestmark = pytest.mark.usefixtures('bundle_enabled')
+
 
 def test_bundle_catalog_only_contains_available_same_seller_items(raw_client,database_engine):
     c=raw_client;nid=start(c,database_engine)

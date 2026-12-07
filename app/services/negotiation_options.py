@@ -47,6 +47,7 @@ def offer_options(db,negotiation,run):
         rules=[db.get(SellerRule,lid) for lid in current.listing_ids]
         valid=negotiation.listing_id in current.listing_ids and all(part is not None and terms is not None and part.seller_id==negotiation.seller_id
                   and part.status=='active' and part.stock>0
+                  and (len(current.listing_ids)==1 or terms.allow_bundles)
                   and current.listing_versions.get(str(part.id))==part.version
                   and current.rule_versions.get(str(part.id))==terms.version
                   for part,terms in zip(components,rules))
@@ -56,9 +57,11 @@ def offer_options(db,negotiation,run):
             out['free_shipping_allowed']=all(terms.free_shipping for terms in rules)
     if negotiation.state not in ('negotiating','offer_open') or run.served_verdicts is None or run.served_verdicts>=5:
         return out
+    if not rule.allow_bundles:
+        return out
     others=db.scalars(select(Listing).join(SellerRule,SellerRule.listing_id==Listing.id).where(
         Listing.seller_id==negotiation.seller_id,Listing.id!=item.id,
-        Listing.status=='active',Listing.stock>0).order_by(Listing.id).limit(3))
+        Listing.status=='active',Listing.stock>0,SellerRule.allow_bundles.is_(True)).order_by(Listing.id).limit(3))
     for other in others:
         other_rule=db.get(SellerRule,other.id)
         total=item.price_cents+other.price_cents

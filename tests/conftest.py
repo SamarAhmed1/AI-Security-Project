@@ -83,6 +83,20 @@ def raw_client(monkeypatch, database_engine):
 
 
 @pytest.fixture
+def bundle_enabled(raw_client, database_engine):
+    """Explicit bundle opt-in for scenarios that exercise permitted bundles."""
+    from sqlalchemy.orm import Session
+    from app.models import SellerRule
+    from app.services.audit import actor_context
+    with Session(database_engine) as db:
+        db.info['actor'] = {'kind': 'seed'}
+        actor_context(db)
+        for lid in (1, 2):
+            db.get(SellerRule, lid).allow_bundles = True
+        db.commit()
+
+
+@pytest.fixture
 def client(raw_client, database_engine):
     """Business workflows use separate pre-authenticated role sessions.
 

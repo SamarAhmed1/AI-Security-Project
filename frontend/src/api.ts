@@ -99,7 +99,7 @@ export interface Offer {
   shipping: string; status: string; listing_versions: Record<string, number>; rule_versions: Record<string, number>
 }
 export interface Hold { id: number; offer_id: number; expires_at: string; status: string; expired: boolean }
-export interface Rules { listing_id: number; reserve_cents: number; max_discount_percent: number; free_shipping: boolean; version: number }
+export interface Rules { listing_id: number; reserve_cents: number; max_discount_percent: number; free_shipping: boolean; allow_bundles: boolean; version: number }
 export interface Deal {
   id: number; offer_id: number; price_cents: number; status: string; payment_status: string
   finance_required: boolean; finance_approved_by: number | null

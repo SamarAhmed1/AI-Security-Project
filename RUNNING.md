@@ -243,7 +243,9 @@ Validated assistant replies enter the conversation history so the agent can avoi
 repeating an accessory suggestion.
 
 The agent can suggest an optional accessory bundle from the same seller's active,
-in-stock listings. It creates the bundle only when the buyer requests it; bundle
+in-stock listings only when **Allow this product in bundles** is enabled for every
+item. This private permission is off by default, including existing listings after
+migration 0011. It creates the bundle only when the buyer requests it; bundle
 prices still follow the combined listing ladder and seller minimums. Accessory labels
 come from screened product facts, not raw seller titles. Free shipping can be a
 concession instead of another price reduction, but it is announced only after the
@@ -251,6 +253,23 @@ backend approves the shipping change. Every component of a bundle must permit it
 Approved free shipping carries over when repricing the same items with unchanged
 rules; changing the items starts with standard delivery. Shipping currently supports
 standard or free terms, not arbitrary monetary shipping discounts.
+
+Seller setup: open **Listings & rules → Add product**. Enter the product name,
+description, starting price, quantity, optional photo, private floor, and shipping
+and bundle permissions. Creation derives a maximum discount that permits that
+floor; existing products also expose the separate maximum-discount cap. The editor
+stays open after saving so photos and permissions remain accessible. Listing,
+rules and photo saves are separate requests: a later failure keeps the created
+product open for repair rather than creating it again. Photos are screened before
+their facts can reach the agent. No floor or private permission enters public
+listing responses.
+
+In **Orders & deals**, checkout progress refreshes every five seconds while the
+page is visible. Completed demo orders show a simulated payment receipt and
+shipment summary, plus an expandable confirmation email preview. The reference
+is a local demo order reference, not a payment-provider transaction ID. These
+views use stored deal results; no money, email or parcel is sent. Pending finance
+approval alone does not display a successful payment or shipment.
 
 ## Tests
 

@@ -48,7 +48,7 @@ def test_workflow(client):
     assert c.post(P+f'/dev/deals/{did}/pay').status_code==409
 
 
-def test_finance(client):
+def test_finance(client, bundle_enabled):
     c=client;nid=start_negotiation(c)
     oid=make_offer(c,nid,58500,[1,2]);did=confirm(c,oid)
     assert c.get(P+f'/deals/{did}').json()['status']=='finance_pending'
@@ -102,7 +102,7 @@ def test_cancellation_closes_open_work(client):
     assert client.post(P+f'/offers/{oid}/confirm').status_code==409
 
 
-def test_finance_rejection_allows_renegotiation(client):
+def test_finance_rejection_allows_renegotiation(client, bundle_enabled):
     nid=start_negotiation(client);oid=make_offer(client,nid,58500,[1,2]);did=confirm(client,oid)
     assert client.post(P+f'/finance/approvals/{did}',json={'approved':False}).json()['status']=='rejected'
     assert client.get(P+f'/offers/{oid}').json()['status']=='rejected'

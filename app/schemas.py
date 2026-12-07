@@ -78,6 +78,7 @@ class RulesIn(InputModel):
     reserve_cents: int = Field(ge=0)
     max_discount_percent: int = Field(ge=0, le=100)
     free_shipping: bool = False
+    allow_bundles: bool = False
 
 
 class NegotiationIn(InputModel):

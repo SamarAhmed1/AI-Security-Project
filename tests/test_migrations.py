@@ -31,7 +31,7 @@ def test_adopt_phase1_preserves_existing_data(database_engine):
         for table in tables:
             selection = ', '.join(columns[table])
             assert conn.execute(text(f'SELECT {selection} FROM {table} ORDER BY 1')).all() == before[table]
-        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '0010'
+        assert conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '0011'
         assert conn.execute(text('SELECT created_at FROM listings WHERE id = 21')).scalar_one() is not None
         assert compare_metadata(MigrationContext.configure(conn, opts={
             'compare_type': True, 'compare_server_default': True,
@@ -88,9 +88,12 @@ def test_seller_photo_migration_preserves_legacy_buyer_uploads(database_engine):
     from sqlalchemy.orm import Session
     from app.models import BuyerImage, Negotiation
     from app.seed import seed_demo_data
-    upgrade_database(database_engine, '0009')
+    upgrade_database(database_engine)
     with Session(database_engine) as db:
         seed_demo_data(db)
+    with database_engine.begin() as conn:
+        command.downgrade(migration_config(conn), '0009')
+    with Session(database_engine) as db:
         negotiation = Negotiation(buyer_id=1, seller_id=2, listing_id=1, state='qa')
         db.add(negotiation)
         db.flush()
@@ -109,3 +112,18 @@ def test_seller_photo_migration_preserves_legacy_buyer_uploads(database_engine):
     assert 'seller_images' not in inspect(database_engine).get_table_names()
     with database_engine.connect() as conn:
         assert conn.execute(text('SELECT data FROM buyer_images WHERE id=:id'), {'id': image_id}).scalar_one() == b'legacy'
+
+
+def test_bundle_permission_migration_defaults_existing_items_off(database_engine):
+    from sqlalchemy.orm import Session
+    from app.seed import seed_demo_data
+    upgrade_database(database_engine)
+    with Session(database_engine) as db:
+        seed_demo_data(db)
+    with database_engine.begin() as conn:
+        before = conn.execute(text('SELECT listing_id,reserve_cents,max_discount_percent,free_shipping,version FROM seller_rules ORDER BY listing_id')).all()
+        command.downgrade(migration_config(conn), '0010')
+    upgrade_database(database_engine)
+    with database_engine.connect() as conn:
+        assert conn.execute(text('SELECT listing_id,reserve_cents,max_discount_percent,free_shipping,version FROM seller_rules ORDER BY listing_id')).all() == before
+        assert not any(conn.execute(text('SELECT allow_bundles FROM seller_rules')).scalars())

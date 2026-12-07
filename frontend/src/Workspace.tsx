@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { OrderProgress } from './OrderProgress'
 import { apiRead, AuthRequestError, createMarketplaceClient, type AuditEntry, type AuditReport, type SellerImage, type ChatMessage,
   type Deal, type Hold, type HumanSession, type Listing, type Negotiation, type Offer, type PauseState,
   type Proposal, type Refund, type Rules } from './api'
@@ -17,22 +18,29 @@ const title = (value: string) => labels[value] || value.replaceAll('_', ' ')
 function Badge({ value }: { value: string }) { return <span className={`badge badge-${value}`}>{title(value)}</span> }
 function Empty({ children }: { children: ReactNode }) { return <p className="empty-state">{children}</p> }
 
-function useResource<T>(path: string | null, revision: number, expired: () => void) {
+function useResource<T>(path: string | null, revision: number, expired: () => void, pollMs = 0) {
   const key = `${path}:${revision}`
   const [state, setState] = useState<{ key: string; data: T | null; error: string; loading: boolean }>({ key: '', data: null, error: '', loading: true })
   useEffect(() => {
     const controller = new AbortController()
     if (!path) { setState({ key, data: null, error: '', loading: false }); return }
     setState({ key, data: null, error: '', loading: true })
-    apiRead<T>(path, controller.signal).then(data => {
-      if (!controller.signal.aborted) setState({ key, data, error: '', loading: false })
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted) return
-      if (error instanceof AuthRequestError && error.status === 401) expired()
-      setState({ key, data: null, error: error instanceof Error ? error.message : 'Could not load this page.', loading: false })
-    })
-    return () => controller.abort()
-  }, [path, key, expired])
+    let fetching = false
+    const load = () => {
+      if (fetching || controller.signal.aborted) return
+      fetching = true
+      return apiRead<T>(path, controller.signal).then(data => {
+        if (!controller.signal.aborted) setState({ key, data, error: '', loading: false })
+      }).catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        if (error instanceof AuthRequestError && error.status === 401) expired()
+        setState({ key, data: null, error: error instanceof Error ? error.message : 'Could not load this page.', loading: false })
+      }).finally(() => { fetching = false })
+    }
+    void load()
+    const timer = pollMs ? window.setInterval(() => { if (!document.hidden) void load() }, pollMs) : undefined
+    return () => { controller.abort(); if (timer !== undefined) clearInterval(timer) }
+  }, [path, key, expired, pollMs])
   return state.key === key ? state : { key, data: null, error: '', loading: Boolean(path) }
 }
 
@@ -228,11 +236,12 @@ function RefundHistory({ deal, ctx }: { deal: Deal; ctx: Context }) {
 
 function Deals({ ctx, approvals = false }: { ctx: Context; approvals?: boolean }) {
   const [page, setPage] = useState(0)
-  const resource = useResource<Deal[]>(paged(approvals ? '/finance/approvals' : '/deals', page), ctx.revision, ctx.expired)
+  const resource = useResource<Deal[]>(paged(approvals ? '/finance/approvals' : '/deals', page), ctx.revision, ctx.expired, 5000)
   return <section className="panel"><h3>{approvals ? 'Deals awaiting approval' : 'Orders & deals'}</h3><p className="hint">Prices and item details below come from stored marketplace records.</p>
     <ResourceState resource={resource}>{resource.data?.length === 0 && <Empty>{approvals ? 'No deals need your approval.' : 'No deals yet. Confirm an offer to start an order.'}</Empty>}
       <div className="record-list">{resource.data?.map(deal => <article className="record-card" key={deal.id}><div className="button-row"><Badge value={deal.status} /><span className="hint">{date(deal.created_at)}</span></div><DealTerms deal={deal} />
         {approvals && <div className="decision-actions"><p>Approve these stored terms for simulated escrow? Changed terms require a fresh quote.</p><div className="button-row"><button type="button" onClick={() => void ctx.run(`/finance/approvals/${deal.id}`, 'POST', { approved: true }, 'Deal approved.')}>Approve deal #{deal.id}</button><button type="button" className="secondary danger" onClick={() => void ctx.run(`/finance/approvals/${deal.id}`, 'POST', { approved: false }, 'Deal rejected.')}>Reject deal #{deal.id}</button></div></div>}
+        <OrderProgress deal={deal} />
         {['completed', 'refunded'].includes(deal.status) && <RefundHistory deal={deal} ctx={ctx} />}
         {deal.status === 'finance_pending' && !approvals && <p className="hint">Awaiting finance approval. No stock or payment has been committed.</p>}
         {deal.status === 'ready_for_acceptance' && <p className="hint">Approved terms are awaiting completion. If confirmation expires, renew it in Conversations.</p>}
@@ -241,32 +250,71 @@ function Deals({ ctx, approvals = false }: { ctx: Context; approvals?: boolean }
   </section>
 }
 
-function SellerEditor({ listing, ctx, close }: { listing: Listing | null; ctx: Context; close: () => void }) {
+function SellerEditor({ listing, ctx, close, saved }: { listing: Listing | null; ctx: Context; close: () => void; saved: (listing: Listing) => void }) {
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
   const rules = useResource<Rules>(listing ? `/seller/listings/${listing.id}/rules` : null, ctx.revision, ctx.expired)
   const rulesMissing = rules.error.includes('not found')
-  function submitListing(event: FormEvent<HTMLFormElement>) {
+  async function submitListing(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError('')
+    if (saving) return
+    setSaving(true)
     try {
       const data = new FormData(event.currentTarget)
-      const body = { title: data.get('title'), description: data.get('description'), price_cents: cents(data, 'price'), stock: Number(data.get('stock')),
+      const price = cents(data, 'price')
+      const floor = listing ? 0 : cents(data, 'floor')
+      if (!listing && floor > price) throw new Error('The floor price must be at or below the starting price.')
+      const file = data.get('photo')
+      let photo: { mime: string; data_base64: string } | undefined
+      if (!listing && file instanceof File && file.size) {
+        if (!IMAGE_TYPES.includes(file.type) || file.size > MAX_IMAGE_BYTES) throw new Error('Choose a JPEG, PNG or WebP photo up to 5 MB.')
+        photo = { mime: file.type, data_base64: await readBase64(file) }
+      }
+      const body = { title: data.get('title'), description: data.get('description'), price_cents: price, stock: Number(data.get('stock')),
         ...(listing ? { faq: data.get('faq'), status: data.get('archived') ? 'archived' : 'active' } : {}) }
-      void ctx.run<Listing>(listing ? `/seller/listings/${listing.id}` : '/seller/listings', listing ? 'PATCH' : 'POST', body, listing ? 'Listing updated. Old quotes need to be refreshed.' : 'Listing created. Set its private rules before negotiating.').then(value => { if (value) close() })
+      const value = await ctx.run<Listing>(listing ? `/seller/listings/${listing.id}` : '/seller/listings', listing ? 'PATCH' : 'POST', body, listing ? 'Product details saved. Old quotes need to be refreshed.' : 'Product created. Saving its private negotiation rules…')
+      if (!value) return
+      if (!listing) {
+        const rulesSaved = await ctx.run(`/seller/listings/${value.id}/rules`, 'PUT', {
+          reserve_cents: floor, max_discount_percent: Math.ceil((price - floor) * 100 / price), free_shipping: data.get('free') === 'on', allow_bundles: data.get('bundles') === 'on',
+        }, 'Product and private negotiation rules saved.')
+        if (!rulesSaved) { saved(value); return }
+        if (photo) await ctx.run(`/seller/listings/${value.id}/images`, 'POST', photo, 'Product, private rules and photo saved. Check the photo screening status below.')
+      }
+      saved(value)
     } catch (cause) { setError((cause as Error).message) }
+    finally { setSaving(false) }
   }
-  return <section className="panel editor"><div className="section-heading"><h3>{listing ? `Edit ${listing.title}` : 'Create a listing'}</h3><button type="button" className="secondary" onClick={close}>Close editor</button></div>
-    <form onSubmit={submitListing}><div className="form-grid"><label>Title<input name="title" maxLength={150} required defaultValue={listing?.title} /></label><label>List price ($)<input name="price" type="number" min="0.01" step="0.01" required defaultValue={listing ? (listing.price_cents / 100).toFixed(2) : ''} /></label><label>Stock<input name="stock" type="number" min="0" max="2147483647" step="1" required defaultValue={listing?.stock ?? 1} /></label></div>
+  return <section className="panel editor"><div className="section-heading"><h3>{listing ? `Edit ${listing.title}` : 'Add a product'}</h3><button type="button" className="secondary" disabled={saving} onClick={close}>Close editor</button></div>
+    <p className="hint">A listing is one product you sell. Its starting price is public; your floor price and negotiation permissions stay private.</p>
+    <form onSubmit={submitListing}><div className="form-grid"><label>Product name<input name="title" maxLength={150} required defaultValue={listing?.title} /></label><label>Starting price ($)<input name="price" type="number" min="0.01" step="0.01" required defaultValue={listing ? (listing.price_cents / 100).toFixed(2) : ''} /></label><label>Quantity available<input name="stock" type="number" min="0" max="2147483647" step="1" required defaultValue={listing?.stock ?? 1} /></label></div>
       <label>Description<textarea name="description" maxLength={10000} rows={4} required defaultValue={listing?.description} /></label>
+      {!listing && <>
+        <label>Product photo (optional)<input name="photo" type="file" accept={IMAGE_TYPES.join(',')} /></label>
+        <p className="hint">JPEG, PNG or WebP, up to 5 MB. Photos are screened; the agent receives only approved product facts.</p>
+        <div className="private-rules"><p className="eyebrow">PRIVATE · SELLER ONLY</p><h4>Negotiation permissions</h4>
+          <label>Lowest acceptable price / floor ($)<input name="floor" type="number" min="0" step="0.01" required /></label>
+          <p className="hint">The agent may bargain down from your starting price, but cannot go below this floor. It may stop higher under the negotiation rules.</p>
+          <label className="checkbox"><input name="free" type="checkbox" />Allow the agent to include free shipping</label>
+          <label className="checkbox"><input name="bundles" type="checkbox" />Allow this product in bundles</label>
+          <p className="hint">Off by default. A bundle can include only your available products with this switch enabled. Each product keeps its own floor; free shipping requires permission for every product.</p>
+        </div>
+      </>}
       {listing && <><label>FAQ<textarea name="faq" maxLength={2000} rows={3} defaultValue={listing.faq} /></label><label className="checkbox"><input name="archived" type="checkbox" defaultChecked={listing.status === 'archived'} />Archive this listing</label></>}
-      <button disabled={!ctx.fresh}>Save listing</button>
+      <button disabled={!ctx.fresh || saving}>{saving ? 'Saving product…' : listing ? 'Save product details' : 'Create product & save permissions'}</button>
     </form>{error && <p role="alert">{error}</p>}
     {listing && <ImageAttach key={listing.id} listingId={listing.id} listingVersion={listing.version} ctx={ctx} />}
-    {listing && <div className="private-rules"><p className="eyebrow">PRIVATE · SELLER ONLY</p><h4>Reserve & negotiation rules</h4>
+    {listing && <div className="private-rules"><p className="eyebrow">PRIVATE · SELLER ONLY</p><h4>Floor price & negotiation permissions</h4>
       {rules.loading ? <p>Loading private rules…</p> : rules.error && !rulesMissing ? <p role="alert">{rules.error}</p> : <form key={rules.data?.version ?? 'new'} onSubmit={event => { event.preventDefault(); setError(''); try {
         const data = new FormData(event.currentTarget)
-        void ctx.run(`/seller/listings/${listing.id}/rules`, 'PUT', { reserve_cents: cents(data, 'reserve'), max_discount_percent: Number(data.get('discount')), free_shipping: data.get('free') === 'on' }, 'Private pricing rules saved.')
+        const floor = cents(data, 'reserve')
+        if (floor > listing.price_cents) throw new Error('The floor price must be at or below the starting price.')
+        void ctx.run(`/seller/listings/${listing.id}/rules`, 'PUT', { reserve_cents: floor, max_discount_percent: Number(data.get('discount')), free_shipping: data.get('free') === 'on', allow_bundles: data.get('bundles') === 'on' }, 'Private pricing rules saved.')
       } catch (cause) { setError((cause as Error).message) } }}>
-        <div className="form-grid"><label>Reserve price ($)<input name="reserve" type="number" min="0" step="0.01" required defaultValue={rules.data ? (rules.data.reserve_cents / 100).toFixed(2) : ''} /></label><label>Maximum discount (%)<input name="discount" type="number" min="0" max="100" step="1" required defaultValue={rules.data?.max_discount_percent ?? 0} /></label></div>
+        <div className="form-grid"><label>Lowest acceptable price / floor ($)<input name="reserve" type="number" min="0" step="0.01" required defaultValue={rules.data ? (rules.data.reserve_cents / 100).toFixed(2) : ''} /></label><label>Maximum discount (%)<input name="discount" type="number" min="0" max="100" step="1" required defaultValue={rules.data?.max_discount_percent ?? 0} /></label></div>
+        <p className="hint">Both limits apply: the agent cannot go below your floor or exceed your maximum discount. These settings are private.</p>
+        <label className="checkbox"><input name="bundles" type="checkbox" defaultChecked={rules.data?.allow_bundles ?? false} />Allow this product in bundles</label>
+        <p className="hint">Every product must opt in. Bundles use your products only, with each product’s minimum price enforced. This does not make an accessory free.</p>
         <label className="checkbox"><input name="free" type="checkbox" defaultChecked={rules.data?.free_shipping ?? false} />Allow free shipping</label><button disabled={!ctx.fresh}>Save private rules</button>
       </form>}
     </div>}
@@ -277,9 +325,10 @@ function SellerListings({ ctx }: { ctx: Context }) {
   const [page, setPage] = useState(0)
   const [editing, setEditing] = useState<Listing | null | undefined>(undefined)
   const resource = useResource<Listing[]>(paged(`/seller/listings?seller_id=${ctx.session.user.id}`, page), ctx.revision, ctx.expired)
-  return <><section className="panel"><div className="section-heading"><h3>Your listings</h3><button type="button" disabled={!ctx.fresh} onClick={() => setEditing(null)}>New listing</button></div>
+  return <><section className="panel"><div className="section-heading"><h3>Your products & permissions</h3><button type="button" disabled={!ctx.fresh} onClick={() => setEditing(null)}>Add product</button></div>
+    <p className="hint">Add a product with a photo, starting price and private floor. Open an existing product to manage its photos, bundle permission and free shipping.</p>
     <ResourceState resource={resource}>{resource.data?.length === 0 && <Empty>You have no listings yet.</Empty>}<div className="table-scroll"><table><thead><tr><th>Item</th><th>Price</th><th>Stock</th><th>Status</th><th>Manage</th></tr></thead><tbody>{resource.data?.map(item => <tr key={item.id}><td><strong>{item.title}</strong><small>#{item.id} · version {item.version}</small></td><td>{money(item.price_cents)}</td><td>{item.stock}</td><td><Badge value={item.status} /></td><td><button type="button" className="secondary" onClick={() => setEditing(item)}>Edit listing #{item.id}</button></td></tr>)}</tbody></table></div><Pager page={page} count={resource.data?.length || 0} setPage={setPage} /></ResourceState>
-  </section>{editing !== undefined && <SellerEditor key={editing?.id ?? 'new'} listing={editing} ctx={ctx} close={() => setEditing(undefined)} />}</>
+  </section>{editing !== undefined && <SellerEditor key={editing?.id ?? 'new'} listing={editing} ctx={ctx} close={() => setEditing(undefined)} saved={setEditing} />}</>
 }
 
 function Proposals({ ctx }: { ctx: Context }) {

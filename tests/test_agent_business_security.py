@@ -185,7 +185,7 @@ def test_repeated_calls_and_wrong_step_stop_agent(raw_client,database_engine):
     assert tool(c,envelope,f'/internal/offers/{oid}/tools/accept_deal').status_code==403
 
 
-def test_shipping_and_quote_versions_are_checked(raw_client,database_engine):
+def test_shipping_and_quote_versions_are_checked(raw_client,database_engine,bundle_enabled):
     c=raw_client;nid=start(c,database_engine);oid,_=quote(c,database_engine,nid,58500,ids=[1,2])
     message(c,database_engine,nid);envelope=claim(c)
     assert tool(c,envelope,f'/internal/offers/{oid}/tools/set_shipping_terms',{'shipping':'free'}).status_code==409
@@ -383,7 +383,7 @@ def test_cumulative_finance_uses_same_buyer_seller_daily_total(raw_client,databa
     assert tool(c,envelope,f'/internal/offers/{two}/tools/accept_deal').status_code==200
 
 
-def test_finance_cannot_approve_terms_after_rule_change(raw_client,database_engine):
+def test_finance_cannot_approve_terms_after_rule_change(raw_client,database_engine,bundle_enabled):
     c=raw_client;nid=start(c,database_engine);oid,_=quote(c,database_engine,nid,58500,ids=[1,2])
     deal=confirm(c,database_engine,oid)
     human(c,database_engine,2)
