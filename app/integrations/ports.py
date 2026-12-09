@@ -59,21 +59,27 @@ class MockPayment:
         return 'mock_released'
 
 
+def _post_status(url, payload, service):
+    request = Request(
+        url, data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'},
+    )
+    try:
+        with urlopen(request, timeout=3) as response:
+            status = json.loads(response.read(1024))['status']
+        if not isinstance(status, str):
+            raise ValueError('Invalid service status')
+        return status
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f'{service} service unavailable') from exc
+
+
 class EscrowService:
     def __init__(self, url):
         self.url = url.rstrip('/')
 
     def _request(self, operation, reference, amount_cents):
-        request = Request(
-            f'{self.url}/{operation}',
-            data=json.dumps({'reference': reference, 'amount_cents': amount_cents}).encode(),
-            headers={'Content-Type': 'application/json'},
-        )
-        try:
-            with urlopen(request, timeout=3) as response:
-                return json.load(response)['status']
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise RuntimeError('Escrow service unavailable') from exc
+        return _post_status(f'{self.url}/{operation}',
+                            {'reference': reference, 'amount_cents': amount_cents}, 'Escrow')
 
     def escrow(self, deal_id, amount_cents):
         return self._request('escrow', deal_id, amount_cents)
@@ -88,6 +94,15 @@ class EscrowService:
 class MockShipping:
     def create_shipment(self, deal_id, listing_ids, shipping):
         return 'mock_shipment_created'
+
+
+class ShippingService:
+    def __init__(self, url):
+        self.url = url.rstrip('/')
+
+    def create_shipment(self, deal_id, listing_ids, shipping):
+        return _post_status(f'{self.url}/shipments',
+                            {'deal_id': deal_id, 'listing_ids': listing_ids, 'shipping': shipping}, 'Shipping')
 
 
 class MockNotifications:
@@ -123,7 +138,9 @@ class MailpitNotifications:
 agent = MockAgent()
 ingestion = MockIngestion()
 escrow_url = getenv('ESCROW_URL')
+checkout_url = getenv('CHECKOUT_URL', '').rstrip('/')
+shipping_url = getenv('SHIPPING_URL')
 mailpit_host = getenv('MAILPIT_SMTP_HOST')
 payment = EscrowService(escrow_url) if escrow_url else MockPayment()
-shipping = MockShipping()
+shipping = ShippingService(shipping_url) if shipping_url else MockShipping()
 notifications = MailpitNotifications(mailpit_host) if mailpit_host else MockNotifications()

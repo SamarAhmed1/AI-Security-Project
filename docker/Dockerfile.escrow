@@ -1,5 +1,6 @@
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 WORKDIR /srv
-COPY docker/mock_escrow.py .
+COPY docker/mock_escrow.py docker/hosted_checkout.py ./
+COPY frontend/src/styles.css ./marketplace.css
 USER 10001
 CMD ["python", "-B", "mock_escrow.py"]

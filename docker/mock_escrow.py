@@ -2,6 +2,8 @@
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from hosted_checkout import start_checkout
+
 OPERATIONS = {
     "/escrow": "mock_escrowed",
     "/release": "mock_released",
@@ -45,4 +47,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    start_checkout(8080)
     ThreadingHTTPServer(("0.0.0.0", 8090), Handler).serve_forever()

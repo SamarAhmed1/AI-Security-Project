@@ -159,7 +159,7 @@ function Conversations({ ctx, listings, starting, clearStarting }: { ctx: Contex
   }, [selected, newest])
   const current = conversation.data
   const open = current && ['qa', 'negotiating', 'offer_open', 'escalated'].includes(current.state)
-  const canCancel = current && [...['qa', 'negotiating', 'offer_open', 'escalated'], 'closing', 'finance_pending'].includes(current.state)
+  const canCancel = current && [...['qa', 'negotiating', 'offer_open', 'escalated'], 'closing', 'finance_pending', 'payment_pending'].includes(current.state)
   function selectConversation(id: number) { setSelected(id); setMessagePage(0); setOfferPage(0); setDraft(''); setComposeError(''); setSellerOfferError(''); clearStarting() }
   const choices = starting && !listings.some(item => item.id === starting.id) ? [starting, ...listings] : listings
 
@@ -243,6 +243,11 @@ function Deals({ ctx, approvals = false }: { ctx: Context; approvals?: boolean }
       <div className="record-list">{resource.data?.map(deal => <article className="record-card" key={deal.id}><div className="button-row"><Badge value={deal.status} /><span className="hint">{date(deal.created_at)}</span></div><DealTerms deal={deal} />
         {approvals && <div className="decision-actions"><p>Approve these stored terms for simulated escrow? Changed terms require a fresh quote.</p><div className="button-row"><button type="button" onClick={() => void ctx.run(`/finance/approvals/${deal.id}`, 'POST', { approved: true }, 'Deal approved.')}>Approve deal #{deal.id}</button><button type="button" className="secondary danger" onClick={() => void ctx.run(`/finance/approvals/${deal.id}`, 'POST', { approved: false }, 'Deal rejected.')}>Reject deal #{deal.id}</button></div></div>}
         <OrderProgress deal={deal} />
+        {ctx.session.user.role === 'buyer' && deal.status === 'ready_for_payment' && <div className="decision-actions">
+          <button type="button" onClick={() => void ctx.run<{ url: string }>(
+            `/deals/${deal.id}/checkout`, 'POST', undefined, 'Opening payment checkout.',
+          ).then(checkout => { if (checkout) window.location.assign(checkout.url) })}>Continue to payment</button>
+        </div>}
         {ctx.session.user.role === 'buyer' && deal.status === 'awaiting_delivery' && <div className="decision-actions">
           <p>Confirm simulated delivery to release the funds held in escrow.</p>
           <button type="button" onClick={() => void ctx.run(`/deals/${deal.id}/confirm-delivery`, 'POST', undefined, 'Delivery confirmed and simulated funds released.')}>Confirm delivery</button>

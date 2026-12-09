@@ -133,10 +133,18 @@ The audit log stays in PostgreSQL for the life of the local database volume.
 ## Demo checkout and seller email
 
 In Docker, confirm a stored offer and open **Orders**. Complete any required
-finance approval. The order shows funds held in simulated escrow and a simulated
-shipment. As the buyer, select **Confirm delivery** to release the escrow and
-complete the order. The backend stores the order state in PostgreSQL. The
-internal escrow container simulates responses for hold, release, and refund.
+finance approval, then choose **Continue to payment**. The app opens the hosted
+local checkout at http://127.0.0.1:8030/. Use the test card number
+`4242 4242 4242 4242`, expiry `12/34`, and security code `123`.
+The payment simulator accepts only these fixed demo values and does not store
+card fields or send them to a provider.
+
+After the simulated payment succeeds, the backend holds funds in simulated escrow
+and creates the shipment through the separate internal shipping container.
+Return to **Orders** and select **Confirm delivery** to release escrow.
+
+On an existing checkout, run `.\scripts\openai.ps1 prepare` before rebuilding to
+generate the local checkout service key. It preserves the existing OpenAI key.
 
 Seller escalations create an in-app notice and an email captured at
 http://127.0.0.1:8025/ (Mailpit). Recipients are seller-specific demo addresses

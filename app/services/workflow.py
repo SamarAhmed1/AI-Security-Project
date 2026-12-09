@@ -157,8 +157,10 @@ def close_open_offers(db,nid,status,include_confirmed=False):
 def cancel_negotiation(db,nid):
     lock_market(db)
     negotiation=require(db,Negotiation,nid)
-    ensure(negotiation.state in (*OPEN_NEGOTIATION_STATES,'escalated','closing','finance_pending'),'Negotiation cannot be cancelled')
-    for offer in db.scalars(select(Offer).where(Offer.negotiation_id==nid,Offer.status.in_(('open','confirmed')))):
+    ensure(negotiation.state in (*OPEN_NEGOTIATION_STATES,'escalated','closing','finance_pending','payment_pending'),
+           'Negotiation cannot be cancelled')
+    states = ('accepted',) if negotiation.state == 'payment_pending' else ('open', 'confirmed')
+    for offer in db.scalars(select(Offer).where(Offer.negotiation_id==nid,Offer.status.in_(states))):
         offer.status='cancelled'
         expire_holds(db,offer.id)
         consent=db.get(BuyerConfirmation,offer.id)
@@ -331,6 +333,8 @@ def accept_deal(db,oid):
     validate_confirmation(consent.token,oid,negotiation.buyer_id,terms_hash)
     consent.consumed_at=now();consent.token=None
     offer.status='accepted';deal.status='ready_for_payment';negotiation.state='payment_pending'
+    if ports.checkout_url:
+        return save(db, deal)
     return pay_deal(db,deal.id)
 
 
@@ -390,6 +394,7 @@ def pay_deal(db,did):
     policy.release_holds(db,offer.id,'paid')
     revoke_runs(db,negotiation.id,db.info.get('actor',{}).get('run_id'))
     record(db,'escrow_completed',deal_id=did,terms_hash=deal.terms_hash)
+    record(db,'shipment_created',deal_id=did,shipping=offer.shipping,status=shipping_status)
     return save(db,deal)
 
 

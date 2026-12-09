@@ -16,6 +16,25 @@ def test_default_gpt_stack_isolates_harness_from_frontend():
     harness=config['services']['harness']
     frontend=config['services']['frontend']
     ingestion=config['services']['ingestion']
+    for name, network, url in (
+        ('escrow', 'checkout', 'ESCROW_URL'),
+        ('shipping', 'shipping', 'SHIPPING_URL'),
+    ):
+        service=config['services'][name]
+        expected_networks = {network, 'checkout_portal'} if name == 'escrow' else {network}
+        assert set(service['networks']) == expected_networks
+        if name == 'escrow':
+            assert len(service['ports']) == 1
+            port = service['ports'][0]
+            assert port['host_ip'] == '127.0.0.1'
+            assert str(port['published']) == '8030' and port['target'] == 8080
+        else:
+            assert not service.get('ports')
+        assert config['networks'][network]['internal'] is True
+        assert {member for member, settings in config['services'].items()
+                if network in settings.get('networks', {})} == {name, 'backend'}
+        assert config['services']['backend']['environment'][url].startswith(f'http://{name}:')
+
     assert not ingestion.get('ports')
     assert ingestion['environment']['RAG_RESTRICTED_DB']=='1'
     ingestion_env = [entry['path'] for entry in ingestion['env_file']]

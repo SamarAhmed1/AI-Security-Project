@@ -140,6 +140,31 @@ def test_failed_payment_can_be_retried_without_stock_loss(client,monkeypatch):
     assert client.post(P+f'/dev/deals/{did}/pay').status_code==409
 
 
+def test_unavailable_shipping_preserves_stock_and_allows_reconfirmed_checkout(client, monkeypatch):
+    nid = start_negotiation(client)
+    oid = make_offer(client, nid)
+    did = confirm(client, oid)
+    shipment = []
+
+    def unavailable(*args):
+        raise RuntimeError('Shipping service unavailable')
+
+    monkeypatch.setattr(ports.shipping, 'create_shipment', unavailable)
+    assert accept(client, oid).status_code == 502
+    assert client.get(P + '/listings/1').json()['stock'] == 1
+    assert client.get(P + f'/deals/{did}').json()['payment_status'] == 'not_started'
+
+    def create_shipment(deal_id, listing_ids, shipping):
+        shipment.append((deal_id, listing_ids, shipping))
+        return 'mock_shipment_created'
+
+    monkeypatch.setattr(ports.shipping, 'create_shipment', create_shipment)
+    confirm(client, oid)
+    assert accept(client, oid).json()['status'] == 'completed'
+    assert shipment == [(did, (1,), 'standard')]
+    assert client.get(P + '/listings/1').json()['stock'] == 0
+
+
 def test_agent_failure_rolls_back_unanswered_message(client,monkeypatch):
     nid=start_negotiation(client)
     def unavailable(*args): raise RuntimeError('mock agent unavailable')
@@ -167,3 +192,94 @@ def test_invalid_offer_input(client,payload):
 def test_missing_records_return_404(client):
     for path in ('/listings/999','/negotiations/999','/negotiations/999/messages','/negotiations/999/offers','/offers/999','/offers/999/holds','/deals/999'):
         assert client.get(P+path).status_code==404
+
+
+def test_hosted_checkout_binds_buyer_terms_and_pays_once(raw_client, database_engine, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from test_agent_business_security import claim, confirm as confirm_deal, human, quote, start, tool
+
+    c = raw_client
+    monkeypatch.setattr(ports, 'checkout_url', 'http://127.0.0.1:8030')
+    monkeypatch.setattr(ports, 'escrow_url', 'http://mock-escrow')
+    monkeypatch.setenv('CHECKOUT_SERVICE_KEY', 'test-checkout-service-key')
+    payments = []
+    shipments = []
+    monkeypatch.setattr(ports.payment, 'escrow', lambda *args: payments.append(args) or 'mock_escrowed')
+    monkeypatch.setattr(ports.shipping, 'create_shipment',
+                        lambda *args: shipments.append(args) or 'mock_shipment_created')
+    nid = start(c, database_engine)
+    oid, _ = quote(c, database_engine, nid)
+    did = confirm_deal(c, database_engine, oid)['id']
+    envelope = claim(c)
+    accepted = tool(c, envelope, f'/internal/offers/{oid}/tools/accept_deal')
+    assert accepted.status_code == 200
+    assert accepted.json()['status'] == 'ready_for_payment'
+    assert not payments and not shipments
+
+    human(c, database_engine, 5)
+    assert c.post(P + f'/deals/{did}/checkout').status_code == 404
+    human(c, database_engine, 1)
+    assert c.post(P + f'/dev/deals/{did}/pay').status_code == 409
+    link = c.post(P + f'/deals/{did}/checkout')
+    assert link.status_code == 200
+    token = parse_qs(urlsplit(link.json()['url']).query)['token'][0]
+    request = {'token': token}
+    service = {'X-Checkout-Key': 'test-checkout-service-key'}
+    assert c.post(P + '/internal/checkout/pay', json=request).status_code == 403
+    preview = c.post(P + '/internal/checkout/preview', json=request, headers=service)
+    assert preview.json() == {'deal_id': did, 'amount_cents': 27000, 'status': 'ready_for_payment'}
+    for _ in range(2):
+        payment = c.post(P + '/internal/checkout/pay', json=request, headers=service)
+        assert payment.status_code == 200
+        assert payment.json()['status'] == 'awaiting_delivery'
+    assert payments == [(did, 27000)]
+    assert shipments == [(did, (1,), 'standard')]
+
+
+def test_browser_checkout_rejects_other_cards_and_forwards_only_token(monkeypatch):
+    import json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen
+
+    from docker.hosted_checkout import start_checkout
+
+    token = 'synthetic-checkout-token'
+    requests = []
+
+    class Backend(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            requests.append((self.path, received))
+            status = 'ready_for_payment' if self.path == '/preview' else 'awaiting_delivery'
+            body = json.dumps({'status': status, 'deal_id': 7, 'amount_cents': 27000}).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Backend) as backend:
+        Thread(target=backend.serve_forever, daemon=True).start()
+        monkeypatch.setenv('CHECKOUT_BACKEND_URL', f'http://127.0.0.1:{backend.server_port}')
+        monkeypatch.setenv('CHECKOUT_SERVICE_KEY', 'test-key')
+        monkeypatch.setenv('MARKETPLACE_URL', 'http://127.0.0.1:8080/')
+        with start_checkout(0) as portal:
+            try:
+                url = f'http://127.0.0.1:{portal.server_port}/checkout'
+                with urlopen(url + '?' + urlencode({'token': token}), timeout=4) as response:
+                    page = response.read().decode()
+                assert 'Card number' in page and '$270.00' in page
+
+                def submit(card):
+                    data = urlencode({'token': token, 'card': card, 'expiry': '12/34', 'cvc': '123'}).encode()
+                    with urlopen(Request(url, data=data), timeout=4) as response:
+                        return response.read().decode()
+
+                assert 'Use the demo card details' in submit('1111111111111111')
+                assert requests == [('/preview', {'token': token})] * 2
+                assert 'Simulated payment complete' in submit('4242424242424242')
+                assert requests[-1] == ('/pay', {'token': token})
+            finally:
+                portal.shutdown()
+                backend.shutdown()

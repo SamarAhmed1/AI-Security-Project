@@ -26,12 +26,30 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.escrow
-    networks: [checkout]
+    env_file: [.local/compose/checkout.env]
+    environment:
+      CHECKOUT_BACKEND_URL: http://backend:8000/api/v1/internal/checkout
+      MARKETPLACE_URL: http://127.0.0.1:8080/
+    networks: [checkout, checkout_portal]
+    ports: ["127.0.0.1:8030:8080"]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"]
+      interval: 5s
+      retries: 10
+
+  shipping:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.shipping
+    networks: [shipping]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=2)"]
       interval: 5s
       retries: 10
 
@@ -45,9 +63,11 @@ services:
 
   backend:
     build: .
-    env_file: [.local/compose/backend.env, .local/compose/openai.env, .local/compose/rag-worker.env]
+    env_file: [.local/compose/backend.env, .local/compose/openai.env, .local/compose/rag-worker.env, .local/compose/checkout.env]
     environment:
       ESCROW_URL: http://escrow:8090
+      CHECKOUT_URL: http://127.0.0.1:8030
+      SHIPPING_URL: http://shipping:8091
       MAILPIT_SMTP_HOST: mailpit
       AGENT_MODE: harness            # buyer messages queue runs for the real agent
       RAG_ENABLED: "1"
@@ -62,8 +82,9 @@ services:
     depends_on:
       db: {condition: service_healthy}
       escrow: {condition: service_healthy}
+      shipping: {condition: service_healthy}
       mailpit: {condition: service_started}
-    networks: [private, public, checkout, mail, rag_ingress]
+    networks: [private, public, checkout, shipping, mail, rag_ingress]
     ports: ["127.0.0.1:8000:8000"]   # Swagger at http://127.0.0.1:8000/docs (local only)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
@@ -145,6 +166,9 @@ networks:
   egress: {}
   checkout:
     internal: true
+  shipping:
+    internal: true
+  checkout_portal: {}
   mail: {}
   rag_ingress:
     internal: true

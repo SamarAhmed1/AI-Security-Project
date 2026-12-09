@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..security import authorization as access
+from ..integrations import ports
 from ..services.transactions import atomic, write_context
 from ..database import db_session
 from ..models import Event, Settings, User
@@ -41,6 +42,7 @@ def approve(did: int, body: ApprovalIn, user=Depends(access.finance), db: Sessio
 def pay(did: int, user=Depends(access.buyer), db: Session = D):
     """Simulate successful escrow and update stock. No real payment is made."""
     access.deal(db, did, user)
+    workflow.ensure(not ports.checkout_url, 'Continue through the hosted checkout page.')
     return workflow.pay_deal(db, did)
 
 

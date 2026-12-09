@@ -17,6 +17,7 @@ from ..services.workflow import require
 from .listing_images import router as listing_image_router
 from .negotiations import router as negotiation_router
 from .offers import router as offer_router
+from .checkout import router as checkout_router
 from .operations import router as operations_router
 from .agent import router as agent_router
 from .agent_output import router as agent_output_router
@@ -76,6 +77,7 @@ def get_rules(listing_id: int, user=Depends(access.seller), db: Session = D):
 router.include_router(listing_image_router)
 router.include_router(negotiation_router)
 router.include_router(offer_router)
+router.include_router(checkout_router)
 router.include_router(operations_router)
 
 router.include_router(agent_router)
