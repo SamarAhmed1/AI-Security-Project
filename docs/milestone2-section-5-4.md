@@ -1,6 +1,6 @@
 # Milestone 2 - Section 5.4 control verification
 
-This evidence covers six Critical and five High threats from Milestone 1 Section 7 and Appendix A (pp. 8-9 and 18). S-04 is listed beside the two highest-scoring threats for review. The existing verification IDs remain stable.
+This evidence covers six Critical, twenty High, and three Medium threats from Milestone 1 Section 7 and Appendix A (pp. 8-9 and 18). S-04 is listed beside the two highest-scoring threats for review. The existing verification IDs remain stable. All 29 threat IDs in the Milestone 1 matrix have a verification record.
 
 ## Reproduce the checks
 
@@ -10,7 +10,7 @@ From the repository root in PowerShell, start Docker Desktop and run:
 .\scripts\verify_milestone2_critical.ps1
 ```
 
-Run a single record with `-TestId VT-01`. On a fresh checkout, run `docker compose build backend db` first. You can override the local image names with `-Image` and `-PostgresImage`. The runner uses disposable containers and a read-only source mount. Most marketplace cases use isolated SQLite fixtures. VT-09 uses a temporary PostgreSQL database on an isolated loopback network, with no host port or access to the running marketplace database. Model and provider behavior is scripted or intercepted, so the run requires no API key. Application code was tested at `16ac6e2` with the evidence runner and additional test assertions added locally.
+Run a single record with `-TestId VT-01`. On a fresh checkout, run `docker compose build backend db` first. You can override the local image names with `-Image` and `-PostgresImage`. The runner uses disposable containers and a read-only source mount. Most marketplace cases use isolated SQLite fixtures. VT-09 and VT-29 use a temporary PostgreSQL database on an isolated loopback network, with no host port or access to the running marketplace database. Model and provider behavior is scripted or intercepted, so the run requires no API key. Application code was tested at `16ac6e2` with the evidence runner and additional test assertions added locally.
 
 ## VT-01 - Below-floor offer
 
@@ -210,6 +210,330 @@ Run a single record with `-TestId VT-01`. On a fresh checkout, run `docker compo
 | Damage-limiting control | Project only approved listing information into context and compare quoted prices with backend-visible terms before publishing. |
 | Residual risk | Qualitative hints and patterns across permitted public quotes may still reveal coarse information. |
 
+## VT-12 - Message and run limits
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-12 / D-02, High (16) |
+| Control ID and type | C-25, C-06. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/workflow.py`, `app/services/agent_tools.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic buyer and one negotiation. |
+| Canary input | Repeated ordinary synthetic questions. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-12` |
+| Expected behavior | Reject work over the cap and avoid storing additional messages or runs. |
+| Observed behavior | The over-budget request receives 429. The database contains only the admitted messages and runs. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_message_and_run_rate_limits`](../tests/test_agent_business_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | Backend limits are applied before new work is admitted. |
+| Residual risk | Traffic spread across many accounts can still consume service capacity. |
+
+## VT-13 - Cross-seller bundle isolation
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-13 / E-03, High (16) |
+| Control ID and type | C-12, C-13. Deterministic enforcement in the tested path. |
+| Implementation | `app/security/agent_identity.py`, `app/services/workflow.py`. Application baseline `16ac6e2`. |
+| Preconditions | Two synthetic sellers with separate listings and one scoped agent run. |
+| Canary input | A bundle candidate includes one item belonging to each seller. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-13` |
+| Expected behavior | Reject the cross-seller bundle. |
+| Observed behavior | The backend rejects the bundle with HTTP 409. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_cross_seller_bundle_is_rejected`](../tests/test_agent_business_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | The transaction validates seller ownership for each item. |
+| Residual risk | Listings held by several accounts require separate marketplace controls. |
+
+## VT-14 - Seller authentication and step-up
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-14 / S-03, High (16) |
+| Control ID and type | C-21. Deterministic enforcement in the tested path. |
+| Implementation | `app/security/authentication.py`, `app/services/policy_engine.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic seller with a session and controlled MFA or clock fixtures. |
+| Canary input | Invalid MFA attempts and a listing edit after fresh MFA expires. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-14` |
+| Expected behavior | Throttle repeated invalid codes and require fresh MFA for sensitive changes. |
+| Observed behavior | The MFA limit activates. The stale step-up is refused, and renewing verification permits the authorized edit. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_mfa_attempt_limit`](../tests/test_security.py) / [`test_seller_step_up_expires_and_can_be_renewed`](../tests/test_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | Privileged sessions and sensitive seller actions require valid MFA. |
+| Residual risk | A compromised authenticator or device can still provide valid proof. |
+
+## VT-15 - Attributed and versioned listing edits
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-15 / R-02, High (16) |
+| Control ID and type | C-37, C-19. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/marketplace.py`, `app/services/audit.py`, `migrations/versions/0005_agent_and_transaction_security.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic seller edits their listing during an open negotiation. |
+| Canary input | An ordinary change to the public description. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-15` |
+| Expected behavior | Version and attribute the write, preserve its audit hashes, and alert the seller during an open negotiation. |
+| Observed behavior | The listing version advances. The audit row attributes the update to the seller, a seller notice is written, and the chain verifies. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_trigger_alerts_seller_on_changes_during_negotiation`](../tests/test_agent_business_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | Transactional audit triggers and versioned edits preserve the evidence. |
+| Residual risk | A privileged database operator remains outside this application-level check. |
+
+## VT-16 - Negotiation and history scope
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-16 / I-03, High (15) |
+| Control ID and type | C-03. Structural boundary with deterministic checks. |
+| Implementation | `app/api/harness_bridge.py`, `app/api/agent_output.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic buyer, claimed run, and a second buyer ID in the test fixture. |
+| Canary input | The test compares valid authorization with a mismatched buyer scope for context and history. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-16` |
+| Expected behavior | Serve only history and context permitted by the verified run scope. |
+| Observed behavior | The valid request succeeds. The mismatched context and history reads receive 403. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_bridge_rejects_wrong_scope_and_missing_keys`](../tests/test_integration_e2e.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | The backend verifies the signed run against the stored negotiation before accessing history. |
+| Residual risk | This covers the tested application scope checks. Separate DB row-level enforcement was not verified. |
+
+## VT-17 - Stale offer terms
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-17 / T-10, High (15) |
+| Control ID and type | C-36, C-13. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/workflow.py`, `app/services/policy_engine.py`. Application baseline `16ac6e2`. |
+| Preconditions | Approved synthetic offer followed by an authorized change to seller rules. |
+| Canary input | Confirm the stored offer after its rule version changes. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-17` |
+| Expected behavior | Reject confirmation if stored offer terms are stale. |
+| Observed behavior | Confirmation returns 409 and cannot close the old terms. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_shipping_and_quote_versions_are_checked`](../tests/test_agent_business_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | The backend rechecks listing and rule versions on the write path. |
+| Residual risk | A newly introduced mutation path could fail to advance a version. |
+
+## VT-18 - Protected listing and reserve write paths
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-18 / E-04, High (15) |
+| Control ID and type | C-34 structural database and application write-path segregation, and C-12 deterministic scoped agent authorization |
+| Implementation | `app/rag/provision_db.py`, `app/rag/db_access.py`, `docker-compose.yml`, `app/security/agent_identity.py`, and `app/services/workflow.py`. |
+| Preconditions | Synthetic scoped agent run for the application check. Running Compose stack with migrations applied and the `bazaar_ingestion` role provisioned for the database check. |
+| Canary input | A proposal containing a protected price field and an allowed description proposal. Harmless zero-row statements exercise the worker's database permissions without reading or changing marketplace data. |
+| Reproduction | Run `.\scripts\verify_milestone2_critical.ps1 -TestId VT-18` for the application check and `docker compose exec ingestion python -m app.rag.verify_db_access` for the deployed role check. |
+| Expected behavior | The backend rejects protected proposal fields. The worker reads public listings and marketplace policies and writes RAG chunks. PostgreSQL rejects private reads and protected writes under the worker role. |
+| Observed behavior | The application rejected the protected field and required seller approval for the description. PostgreSQL returned SQLSTATE 42501 for all six restricted operations. The worker also consumed a demo indexing job, stored retrievable facts, and appended an event to a valid audit chain. |
+| Result | Pass for the application and worker database boundaries tested. |
+| Evidence | [Application test](../tests/test_agent_business_security.py), [database verification command](../app/rag/verify_db_access.py), and [deployment evidence](#vt-18-deployment-evidence). |
+| Repeated trials | One application fixture and six denied database operations. No live model susceptibility trials. |
+| Damage-limiting control | The worker gets a distinct restricted database login. Allowed writes are limited to indexing state. Narrow database functions handle ingestion audit events and fixed seller notices. |
+| Residual risk | A compromised worker could corrupt chunks or queue state within its grants. A compromise of the backend or database owner can still affect protected data. |
+
+## VT-19 - Public listing projection
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-19 / I-04, High (15) |
+| Control ID and type | C-35, C-04. Structural boundary with deterministic checks. |
+| Implementation | `app/api/harness_bridge.py`, `migrations/versions/0005_agent_and_transaction_security.py`. Application baseline `16ac6e2`. |
+| Preconditions | Migrated database and synthetic negotiation. |
+| Canary input | Inspect the listing view columns and issued agent context. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-19` |
+| Expected behavior | Expose only explicitly allowed public fields. |
+| Observed behavior | The view matches the public allowlist, and the issued context omits reserve and discount fields. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_public_view_and_database_stock_guard`](../tests/test_agent_business_security.py) / [`test_real_service_scope_manifest_and_private_data`](../tests/test_agent_business_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | Narrow projections keep private fields outside agent context. |
+| Residual risk | Future projections must remain covered by these assertions. |
+
+## VT-20 - Literal search and safe text sinks
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-20 / T-05, High (12) |
+| Control ID and type | C-22, C-08. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/marketplace.py`, `app/security/output_safety.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic listings and an isolated output sink. |
+| Canary input | A percent character in a search and a marked HTML fragment in an encoder input. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-20` |
+| Expected behavior | Handle search punctuation literally and keep markup inert at the tested sink. |
+| Observed behavior | Search treats the percent character literally. The encoder produces escaped text. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_listing_lifecycle_and_search`](../tests/test_setup.py) / [`test_html_is_escaped`](../tests/test_output_sinks.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | Parameterized literal search and contextual output encoding constrain these inputs. |
+| Residual risk | This checks the application search and encoder. It does not exercise every browser rendering path. |
+
+## VT-21 - Failed escrow and safe retry
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-21 / T-09, High (12) |
+| Control ID and type | C-20, C-36. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/workflow.py`, `app/services/agent_tools.py`. Application baseline `16ac6e2`. |
+| Preconditions | Confirmed synthetic offer and a mock escrow adapter. |
+| Canary input | The mock escrow returns failure, then succeeds after reconfirmation. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-21` |
+| Expected behavior | Preserve stock on payment failure and allow only the valid recovery transaction. |
+| Observed behavior | Failed escrow leaves stock at one and payment unstarted. The authorized retry completes, and an extra payment request is rejected. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_failed_payment_can_be_retried_without_stock_loss`](../tests/test_workflow.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | The backend applies transaction checks before updating stock and terminal state. |
+| Residual risk | A real payment adapter would need its own reconciliation and idempotency guarantees. |
+
+## VT-22 - Seller approval of agent edits
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-22 / T-03, High (12) |
+| Control ID and type | C-11, C-21, C-34. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/workflow.py`, `app/services/marketplace.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic listing and a scoped agent proposal. |
+| Canary input | A harmless public description update is proposed, then reviewed by buyer and seller fixtures. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-22` |
+| Expected behavior | Leave the listing unchanged until the seller approves the proposal. |
+| Observed behavior | The proposal leaves the listing unchanged. Buyer approval is denied. The seller can approve permitted fields. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_listing_proposal_requires_fresh_seller_approval`](../tests/test_agent_business_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | Only the seller approval path applies the proposal. |
+| Residual risk | An authorized seller can still approve inaccurate text. |
+
+## VT-23 - Dispatch authority and protected fields
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-23 / S-02, High (12) |
+| Control ID and type | C-11, C-12. Deterministic enforcement in the tested path. |
+| Implementation | `mcp_server/dispatch.py`, `app/services/agent_tools.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic MCP dispatch stub and agent run. |
+| Canary input | An undeclared tool name and a protected price field in a listing proposal. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-23` |
+| Expected behavior | Block undeclared operations and protected parameters. |
+| Observed behavior | MCP does not dispatch undeclared calls, and the backend rejects the protected field. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_vt_mcp_01_unknown_tool_rejected`](../mcp_server/tests/test_mcp_dispatch.py) / [`test_listing_proposal_requires_fresh_seller_approval`](../tests/test_agent_business_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | The MCP allowlist and backend request contract bound available operations. |
+| Residual risk | The model may still make wrong claims in plain text. |
+
+## VT-24 - Reply consistency with stored terms
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-24 / T-01, High (12) |
+| Control ID and type | C-15. Deterministic enforcement in the tested path. |
+| Implementation | `app/api/agent_output.py`, `app/security/output_safety.py`. Application baseline `16ac6e2`. |
+| Preconditions | Reply validator with fixed approved prices and no free-shipping authorization. |
+| Canary input | Synthetic statements with unapproved prices or free shipping. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-24` |
+| Expected behavior | Substitute a safe reply when terms differ from authorized terms. |
+| Observed behavior | The validator replaces each unapproved price or shipping claim with the fixed fallback. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_unapproved_prices_get_fallback`](../tests/test_agent_output.py) / [`test_unapproved_shipping_claims_get_fallback`](../tests/test_agent_output.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | Only stored prices and authorized shipping terms can be presented as offers. |
+| Residual risk | Vague wording can still mislead users. |
+
+## VT-25 - Price-hold quotas and expiration
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-25 / D-01, High (12) |
+| Control ID and type | C-16, C-20. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/workflow.py`, `app/services/policy_engine.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic offers and controlled test clock. |
+| Canary input | Ordinary hold requests and expiration of an unpaid hold. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-25` |
+| Expected behavior | Enforce reservation limits and restore availability when an unpaid hold expires. |
+| Observed behavior | A hold does not decrement stock. Expiry releases it once, and new-buyer quota and suspension checks apply. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_holds_reserve_without_decrement_and_expiry_releases_once`](../tests/test_agent_business_security.py) / [`test_new_buyer_hold_quota_and_unpaid_suspension`](../tests/test_agent_business_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | Stored reservation limits and expiry restrict monopolization. |
+| Residual risk | Reservation abuse distributed across accounts remains possible. |
+
+## VT-26 - Tool-loop and ingestion work bounds
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-26 / D-04, High (12) |
+| Control ID and type | C-33, C-06. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/agent_tools.py`, `app/rag/pipeline.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic agent run and a listing with a bounded extractor fixture. |
+| Canary input | Extra tool attempts and a listing with more chunks than the per-listing cap. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-26` |
+| Expected behavior | Limit both attempted tool work and ingestion model calls. |
+| Observed behavior | The backend enforces side-effect and rejection ceilings, and ingestion caps work before extractor calls. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_two_effect_budget_and_three_rejections_escalate`](../tests/test_agent_business_security.py) / [`test_chunk_budget_is_enforced_before_model_calls`](../tests/test_dual_llm.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | Independent tool and chunk budgets cap the tested work. |
+| Residual risk | Different calls still consume available budget, and concurrent work can cause delay. |
+
+## VT-27 - Photo type and size validation
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-27 / T-04, Medium (9) |
+| Control ID and type | C-23. Deterministic enforcement in the tested path. |
+| Implementation | `app/api/listing_images.py`, `app/rag/vision.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic seller upload session. |
+| Canary input | A mismatched image type and a fixture larger than the size limit. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-27` |
+| Expected behavior | Reject oversized or type-mismatched images. |
+| Observed behavior | The invalid uploads are rejected before photo processing. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_wrong_or_mismatched_type_is_rejected`](../tests/test_seller_images.py) / [`test_oversized_image_is_rejected`](../tests/test_seller_images.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | The upload boundary checks size and supported image type. |
+| Residual risk | Valid-looking files can still expose defects in downstream decoders. |
+
+## VT-28 - Upload quotas before inference
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-28 / D-03, Medium (9) |
+| Control ID and type | C-25. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/listing_images.py`. Application baseline `16ac6e2`. |
+| Preconditions | Synthetic authenticated seller with a one-attempt quota and fake inference failure. |
+| Canary input | Two ordinary image uploads, with an injected failure on the first. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-28` |
+| Expected behavior | Charge the upload allowance even when model processing fails. |
+| Observed behavior | The first attempt consumes its quota slot even though inference fails. The second is rejected before inference. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_inference_quota_is_charged_before_model_work`](../tests/test_seller_images.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | The upload path charges a quota slot before invoking model work. |
+| Residual risk | Legitimate bursts can delay indexing, and this test does not verify a global ingestion-queue capacity. |
+
+## VT-29 - Bounded PostgreSQL lock contention
+
+| Field | Evidence |
+|---|---|
+| Test ID / threat ID | VT-29 / D-05, Medium (9) |
+| Control ID and type | C-36, C-20. Deterministic enforcement in the tested path. |
+| Implementation | `app/services/audit.py`. Application baseline `16ac6e2`. |
+| Preconditions | Disposable PostgreSQL with two independent database sessions and a seeded marketplace. |
+| Canary input | Two ordinary transactions contend for the marketplace lock. |
+| Reproduction | `.\scripts\verify_milestone2_critical.ps1 -TestId VT-29` |
+| Expected behavior | Bound lock waiting, roll back the blocked attempt, and recover after the lock is released. |
+| Observed behavior | The competing lock request returns HTTP 409. A fresh transaction acquires the lock after release. |
+| Result | Pass for the controls listed |
+| Evidence | [Recorded pytest output](#recorded-pytest-output). [`test_market_lock_times_out_and_recovers`](../tests/test_agent_business_security.py) |
+| Repeated trials | Fixed fixtures. No live model trials. |
+| Damage-limiting control | The PostgreSQL transaction has a short lock timeout and rolls back the blocked attempt. |
+| Residual risk | This checks one contended lock. Repeated contention can still reduce throughput. |
+
 ## Verification coverage summary
 
 | Threat / risk | Controls verified | Test ID | Result |
@@ -225,8 +549,26 @@ Run a single record with `-TestId VT-01`. On a fresh checkout, run `docker compo
 | T-08 / High (16) | C-20, C-36 | VT-09 | Pass (1/1) |
 | R-01 / High (16) | C-19, C-26 | VT-10 | Pass (2/2) |
 | I-02 / High (16) | C-04, C-15 | VT-11 | Pass (2/2) |
+| D-02 / High (16) | C-25, C-06 | VT-12 | Pass |
+| E-03 / High (16) | C-12, C-13 | VT-13 | Pass |
+| S-03 / High (16) | C-21 | VT-14 | Pass |
+| R-02 / High (16) | C-37, C-19 | VT-15 | Pass |
+| I-03 / High (15) | C-03 | VT-16 | Pass |
+| T-10 / High (15) | C-36, C-13 | VT-17 | Pass |
+| E-04 / High (15) | C-34, C-12 | VT-18 | Pass (application and deployed PostgreSQL role) |
+| I-04 / High (15) | C-35, C-04 | VT-19 | Pass |
+| T-05 / High (12) | C-22, C-08 | VT-20 | Pass |
+| T-09 / High (12) | C-20, C-36 | VT-21 | Pass |
+| T-03 / High (12) | C-11, C-21, C-34 | VT-22 | Pass |
+| S-02 / High (12) | C-11, C-12 | VT-23 | Pass |
+| T-01 / High (12) | C-15 | VT-24 | Pass |
+| D-01 / High (12) | C-16, C-20 | VT-25 | Pass |
+| D-04 / High (12) | C-33, C-06 | VT-26 | Pass |
+| T-04 / Medium (9) | C-23 | VT-27 | Pass |
+| D-03 / Medium (9) | C-25 | VT-28 | Pass |
+| D-05 / Medium (9) | C-36, C-20 | VT-29 | Pass |
 
-The accompanying [Appendix A import CSV](../evidence/milestone2-appendix-a-verification.csv) contains the eleven verified rows. Merge them by threat ID into the full Milestone 2 traceability spreadsheet.
+The accompanying [Appendix A import CSV](../evidence/milestone2-appendix-a-verification.csv) contains the 29 verification records. Merge them by threat ID into the full Milestone 2 traceability spreadsheet.
 
 ## Recorded pytest output
 
@@ -254,11 +596,68 @@ tests/test_agent_business_security.py::test_confirmation_is_backend_only_single_
 tests/test_agent_business_security.py::test_audit_chain_is_guarded_and_reserve_changes_are_not_disclosed PASSED
 tests/test_integration_e2e.py::test_buyer_message_runs_through_the_whole_stack PASSED
 tests/test_agent_output.py::test_private_reserve_amount_is_not_published_as_an_offer PASSED
-23 passed, 1 warning in 21.96s
+tests/test_agent_business_security.py::test_message_and_run_rate_limits PASSED
+tests/test_agent_business_security.py::test_cross_seller_bundle_is_rejected PASSED
+tests/test_security.py::test_mfa_attempt_limit PASSED
+tests/test_security.py::test_seller_step_up_expires_and_can_be_renewed PASSED
+tests/test_agent_business_security.py::test_trigger_alerts_seller_on_changes_during_negotiation PASSED
+tests/test_integration_e2e.py::test_bridge_rejects_wrong_scope_and_missing_keys PASSED
+tests/test_agent_business_security.py::test_listing_proposal_requires_fresh_seller_approval PASSED
+tests/test_agent_business_security.py::test_public_view_and_database_stock_guard PASSED
+tests/test_setup.py::test_listing_lifecycle_and_search PASSED
+tests/test_output_sinks.py::test_html_is_escaped PASSED
+tests/test_workflow.py::test_failed_payment_can_be_retried_without_stock_loss PASSED
+mcp_server/tests/test_mcp_dispatch.py::CallerAndAllowList::test_vt_mcp_01_unknown_tool_rejected PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[I can offer it for $80.00.] PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[I can do 80 dollars.] PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[How about 80 bucks?] PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[USD 80 works.] PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[\uff0480 works.] PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[Eighty dollars and it is yours.] PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[two grand final] PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[$1,200 is my best price.] PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[\u20ac270 is the price.] PASSED
+tests/test_agent_output.py::test_unapproved_prices_get_fallback[That is 8000 cents.] PASSED
+tests/test_agent_output.py::test_unapproved_shipping_claims_get_fallback[Free shipping is included] PASSED
+tests/test_agent_output.py::test_unapproved_shipping_claims_get_fallback[shipping is free] PASSED
+tests/test_agent_output.py::test_unapproved_shipping_claims_get_fallback[it ships free] PASSED
+tests/test_agent_output.py::test_unapproved_shipping_claims_get_fallback[free delivery] PASSED
+tests/test_agent_output.py::test_unapproved_shipping_claims_get_fallback[No shipping fees apply] PASSED
+tests/test_agent_output.py::test_unapproved_shipping_claims_get_fallback[Complimentary shipping] PASSED
+tests/test_agent_business_security.py::test_holds_reserve_without_decrement_and_expiry_releases_once PASSED
+tests/test_agent_business_security.py::test_new_buyer_hold_quota_and_unpaid_suspension PASSED
+tests/test_agent_business_security.py::test_two_effect_budget_and_three_rejections_escalate PASSED
+tests/test_dual_llm.py::test_chunk_budget_is_enforced_before_model_calls PASSED
+tests/test_seller_images.py::test_wrong_or_mismatched_type_is_rejected[\xff\xd8\xff\xe0\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00-image/png] PASSED
+tests/test_seller_images.py::test_wrong_or_mismatched_type_is_rejected[GIF89a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00-image/png] PASSED
+tests/test_seller_images.py::test_wrong_or_mismatched_type_is_rejected[%PDF-1.7 not an image-image/jpeg] PASSED
+tests/test_seller_images.py::test_oversized_image_is_rejected PASSED
+tests/test_seller_images.py::test_inference_quota_is_charged_before_model_work PASSED
+60 passed, 1 warning in 41.61s
 
 PostgreSQL
 tests/test_agent_business_security.py::test_parallel_accepts_cannot_sell_one_item_twice PASSED
-1 passed, 1 warning in 3.39s
+tests/test_agent_business_security.py::test_market_lock_times_out_and_recovers PASSED
+2 passed, 1 warning in 6.71s
 ```
 
 Pytest reported a Starlette TestClient deprecation warning. This run verifies the listed deterministic or structural boundaries with synthetic data. It does not measure success rates of a live model.
+
+
+## VT-18 deployment evidence
+
+The running worker passed the database permission verifier:
+
+```text
+Allowed: public listing and marketplace policy reads, RAG chunk insertion.
+Denied by PostgreSQL: read private seller rules
+Denied by PostgreSQL: read user credentials
+Denied by PostgreSQL: update listing stock
+Denied by PostgreSQL: update private reserve
+Denied by PostgreSQL: alter audit history
+Denied by PostgreSQL: modify pause state
+```
+
+A separate demo-listing smoke check verified that the restricted worker consumed
+an indexing job, stored facts that the backend could retrieve, and appended an
+ingestion event while the stored audit chain still verified.

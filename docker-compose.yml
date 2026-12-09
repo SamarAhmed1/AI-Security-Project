@@ -70,16 +70,27 @@ services:
       interval: 5s
       retries: 30
 
+  ingestion-db-setup:
+    build: .
+    command: ["python", "-m", "app.rag.provision_db"]
+    env_file: [.local/compose/ingestion-db.env, .local/compose/backend.env]
+    depends_on:
+      backend: {condition: service_healthy}
+    networks: [rag_db]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   ingestion:
     build: .
     command: ["uvicorn", "app.rag.worker:app", "--host", "0.0.0.0", "--port", "8000"]
-    env_file: [.local/compose/backend.env, .local/compose/openai.env, .local/compose/rag-worker.env]
+    env_file: [.local/compose/ingestion-db.env, .local/compose/openai.env, .local/compose/rag-worker.env]
     environment:
+      RAG_RESTRICTED_DB: "1"
       RAG_EMBEDDER: ${RAG_EMBEDDER:-hash}
       RAG_EXTRACTOR: openai
       RAG_VISION: openai
     depends_on:
-      backend: {condition: service_healthy}
+      ingestion-db-setup: {condition: service_completed_successfully}
     networks: [rag_db, rag_ingress, rag_egress]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

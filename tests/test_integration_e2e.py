@@ -469,6 +469,9 @@ def test_bridge_rejects_wrong_scope_and_missing_keys(stack, raw_client, database
                            headers={'X-Service-Key': good['X-Service-Key']}).status_code == 401
     assert raw_client.post(P + '/internal/agent/context', json={'scope': {**scope, 'buyer_id': '5'}, 'buyer_message': 'x'},
                            headers=good).status_code == 403
+    assert raw_client.post(P + '/internal/agent/history', json={'scope': scope}, headers=good).status_code == 200
+    assert raw_client.post(P + '/internal/agent/history', json={'scope': {**scope, 'buyer_id': '5'}},
+                           headers=good).status_code == 403
     # history events with smuggled fields are refused
     bad = {'scope': scope, 'events': [{'kind': 'action', 'tool': 'make_offer',
                                        'receipt': {'status': 'approved', 'reserve_cents': 24000}}]}

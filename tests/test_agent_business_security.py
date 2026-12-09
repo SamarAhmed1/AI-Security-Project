@@ -530,10 +530,18 @@ def test_trigger_alerts_seller_on_changes_during_negotiation(raw_client,database
     from app.models import SecurityNotice
     c=raw_client;start(c,database_engine)
     human(c,database_engine,2)
-    assert c.patch(P+'/seller/listings/1',json={'description':'Updated public details'}).status_code==200
+    before = c.get(P + '/listings/1').json()
+    updated = c.patch(P + '/seller/listings/1', json={'description': 'Updated public details'})
+    assert updated.status_code == 200
+    assert updated.json()['version'] == before['version'] + 1
     with Session(database_engine) as db:
         changes=db.scalars(select(Event).where(Event.kind=='listing_write')).all()
-        assert any(row.details['alert'] for row in changes)
+        change = next(row for row in changes if row.details['alert'] and row.details['operation'] == 'UPDATE')
+        assert change.details['listing_id'] == 1
+        assert change.details['actor']['id'] == 2
+        assert change.details['actor']['role'] == 'seller'
+        assert change.details['before_hash'] != change.details['after_hash']
+        assert audit.verify(db)['valid'] is True
         assert any(row.message.startswith('Security alert:') for row in db.scalars(select(SecurityNotice).where(SecurityNotice.user_id==2)))
 
 
@@ -557,3 +565,18 @@ def test_old_token_failures_cannot_reopen_completed_negotiation(raw_client,datab
     with Session(database_engine) as db:
         assert db.get(Negotiation,nid).state=='completed'
         assert db.get(Listing,1).stock==0
+
+
+def test_market_lock_times_out_and_recovers(raw_client, database_engine):
+    from fastapi import HTTPException
+
+    if database_engine.dialect.name != 'postgresql':
+        pytest.skip('PostgreSQL row-lock contention test')
+    with Session(database_engine) as owner, Session(database_engine) as contender:
+        audit.lock_market(owner)
+        with pytest.raises(HTTPException) as blocked:
+            audit.lock_market(contender)
+        assert blocked.value.status_code == 409
+        assert not contender.in_transaction()
+        owner.rollback()
+        assert audit.lock_market(contender).id == 1

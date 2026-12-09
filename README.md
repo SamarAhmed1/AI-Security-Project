@@ -14,7 +14,8 @@ Digital Bazaar is a synthetic marketplace with a GPT negotiation agent. Buyers b
 python scripts/openai_setup.py configure
 # Enter your API key at the hidden prompt. Existing secrets and data are preserved.
 docker compose up --build -d --wait
-docker compose exec ingestion python -m app.rag.demo_seed
+docker compose exec backend python -m app.rag.demo_seed
+docker compose exec ingestion python -m app.rag.reindex
 ```
 
 On **Linux Docker Engine**, before the first `up`, grant the backend's container user access to its private runtime directory:

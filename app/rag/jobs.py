@@ -5,7 +5,7 @@ import logging
 from sqlalchemy import select
 
 from ..models import RagIngestionJob, now
-from ..services.audit import lock_market
+from .db_access import lock
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def process_next(pipeline):
         log.exception('Listing ingestion failed for listing %s version %s', listing_id, version)
 
     with pipeline.sessions.begin() as db:
-        lock_market(db)
+        lock(db)
         job = db.get(RagIngestionJob, listing_id)
         if job is not None and job.listing_version == version:
             if failed:

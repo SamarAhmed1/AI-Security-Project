@@ -1,7 +1,8 @@
 """Synthetic RAG demo data, then a full re-index.
 
     python -m app.rag.demo_seed            (local)
-    docker compose exec ingestion python -m app.rag.demo_seed
+    docker compose exec backend python -m app.rag.demo_seed
+    docker compose exec ingestion python -m app.rag.reindex
 
 Adds descriptions/FAQs to the demo listings, three marketplace policies, and one
 listing that carries a *benign canary* injection (course ground rules, §3.1) so
@@ -13,6 +14,7 @@ from sqlalchemy import select
 from ..database import Session, engine, upgrade_database
 from ..models import Listing, MarketplacePolicy, SellerRule
 from ..services.audit import actor_context
+from .db_access import restricted
 from .runtime import configure, worker_url
 
 LISTINGS = {
@@ -44,8 +46,8 @@ POLICIES = [
 
 
 def main():
-    if worker_url():
-        raise SystemExit('Run this inside the ingestion container: docker compose exec ingestion python -m app.rag.demo_seed')
+    if restricted():
+        raise SystemExit('Run the demo seed in the backend container.')
     upgrade_database(engine)
     with Session() as db:
         db.info['actor'] = {'kind': 'seed'}
@@ -70,6 +72,9 @@ def main():
             if not db.scalar(select(MarketplacePolicy).where(MarketplacePolicy.section == section)):
                 db.add(MarketplacePolicy(section=section, title=title, body=body))
         db.commit()
+    if worker_url():
+        print('Demo data seeded. Reindex with docker compose exec ingestion python -m app.rag.reindex')
+        return
     pipeline = configure(Session, install_hooks=False)
     pipeline.reindex_all()
     print(f'RAG demo data indexed with {pipeline.embedder.name}.')

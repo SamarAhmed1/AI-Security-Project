@@ -6,9 +6,10 @@ from os import getenv
 from secrets import compare_digest
 
 from fastapi import FastAPI, HTTPException, Request
+from sqlalchemy import text
 
 from ..database import Session
-from . import images, runtime
+from . import db_access, images, runtime
 from .jobs import process_next
 from .vision import MAX_IMAGE_BYTES
 
@@ -30,6 +31,11 @@ async def lifespan(app):
     app.state.worker_key = getenv('RAG_WORKER_KEY', '')
     if not app.state.worker_key:
         raise RuntimeError('RAG_WORKER_KEY is required')
+    if db_access.restricted():
+        with Session() as db:
+            if db.scalar(text('SELECT current_user')) != 'bazaar_ingestion':
+                raise RuntimeError('The ingestion worker must use its restricted PostgreSQL role')
+            db.execute(text('SELECT 1 FROM public.rag_ingestion_jobs LIMIT 1'))
     pipeline = runtime.configure(Session, install_hooks=False)
     task = asyncio.create_task(poll(pipeline))
     try:

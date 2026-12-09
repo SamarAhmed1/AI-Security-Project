@@ -13,8 +13,8 @@ import numpy as np
 from sqlalchemy import and_, delete, event, or_, select, text
 from sqlalchemy.orm import Session as OrmSession
 
-from ..models import Listing, MarketplacePolicy, RagChunk, SecurityNotice, Settings
-from ..services.audit import lock_market, record
+from ..models import Listing, MarketplacePolicy, RagChunk, Settings
+from .db_access import audit, lock, notice
 from .embeddings import from_bytes, to_bytes
 from .extraction import facts_hash, validated_output
 from .sanitize import quarantine
@@ -145,7 +145,7 @@ class RagPipeline:
     def _store(self, db, rows, *, replace, event, notice_user=None, notice_listing=None, still_valid=None, **details):
         # Embed before taking the market lock; the model can be slow.
         vectors = self.embedder.embed([row.pop('embed_text') for row in rows]) if rows else []
-        lock_market(db)
+        lock(db)
         if still_valid is not None and not still_valid(db):
             db.rollback()
             return 0, 0
@@ -158,13 +158,12 @@ class RagPipeline:
                 flagged.append(chunk)
         db.flush()
         for chunk in flagged:
-            record(db, 'rag_chunk_flagged', chunk_id=chunk.id, listing_id=chunk.listing_id,
+            audit(db, 'rag_chunk_flagged', chunk_id=chunk.id, listing_id=chunk.listing_id,
                    policy_id=chunk.policy_id, source=chunk.source_type, flags=chunk.flags,
                    content_hash=chunk.content_hash)
         if flagged and notice_user is not None:
-            db.add(SecurityNotice(user_id=notice_user, listing_id=notice_listing,
-                                  message='Part of your listing was held for review and is not shown to the negotiation agent.'))
-        record(db, event, chunks=len(rows), flagged=len(flagged), embedding_model=self.embedder.name,
+            notice(db, notice_user, notice_listing)
+        audit(db, event, chunks=len(rows), flagged=len(flagged), embedding_model=self.embedder.name,
                extractor=self.extractor.name if self.extractor else None,
                content_hashes=[row['content_hash'] for row in rows], **details)
         db.commit()

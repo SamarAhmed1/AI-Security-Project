@@ -17,6 +17,12 @@ def test_default_gpt_stack_isolates_harness_from_frontend():
     frontend=config['services']['frontend']
     ingestion=config['services']['ingestion']
     assert not ingestion.get('ports')
+    assert ingestion['environment']['RAG_RESTRICTED_DB']=='1'
+    ingestion_env = [entry['path'] for entry in ingestion['env_file']]
+    assert any(path.endswith('ingestion-db.env') for path in ingestion_env)
+    assert not any(path.endswith('backend.env') for path in ingestion_env)
+    assert ingestion['depends_on']['ingestion-db-setup']['condition']=='service_completed_successfully'
+
     assert not set(ingestion['networks']) & set(frontend['networks'])
     assert config['networks']['rag_ingress']['internal'] is True
     assert config['networks']['rag_db']['internal'] is True

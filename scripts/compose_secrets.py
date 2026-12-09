@@ -51,6 +51,10 @@ def main():
                 db_password = line.split('=', 1)[1]
 
     write_once('db.env', f'POSTGRES_USER=bazaar_app\nPOSTGRES_PASSWORD={db_password}\nPOSTGRES_DB=digital_bazaar\n')
+    ingestion_password = secrets.token_hex(24)
+    write_once('ingestion-db.env',
+               f'RAG_INGESTION_DB_PASSWORD={ingestion_password}\n'
+               f'DATABASE_URL=postgresql+psycopg://bazaar_ingestion:{ingestion_password}@db:5432/digital_bazaar\n')
     write_once('rag-worker.env', f'RAG_WORKER_KEY={secrets.token_urlsafe(48)}\n')
     write_once('backend.env', f'DATABASE_URL=postgresql+psycopg://bazaar_app:{db_password}@db:5432/digital_bazaar\n')
     write_once('mcp.env', f"MCP_SERVICE_KEY={harness_to_mcp}\nBACKEND_MCP_KEY={keys['mcp_key']}\n")

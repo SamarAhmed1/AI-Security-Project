@@ -85,7 +85,8 @@ Python 3.13, Docker Desktop/Engine with Compose, and an OpenAI API key with cred
 ```sh
 python scripts/openai_setup.py configure
 docker compose up --build -d --wait
-docker compose exec ingestion python -m app.rag.demo_seed
+docker compose exec backend python -m app.rag.demo_seed
+docker compose exec ingestion python -m app.rag.reindex
 ```
 
 On Linux Engine, run `sudo chown -R 10001:10001 .local/compose` after setup and before startup. The backend runs as uid 10001 and must write demo accounts/runtime keys there. Use `sudo` to read those files on Linux. Windows/macOS Docker Desktop mounts handle this differently.
@@ -106,9 +107,15 @@ processed or quarantined result. The backend still authorizes uploads and
 checks the listing version before storing photos. Use `docker compose logs ingestion`
 to diagnose worker errors.
 
-For an existing checkout, run `./scripts/openai.ps1 prepare` once to create the
-worker's local secret before rebuilding. It preserves the existing OpenAI key
-and makes no API call.
+For an existing checkout, run `./scripts/openai.ps1 prepare` once to generate the
+worker's local credentials, then run `docker compose up --build -d --wait`.
+The setup preserves the existing OpenAI key and makes no API call.
+Compose provisions the restricted `bazaar_ingestion` login after the backend
+applies migrations. Verify the database permissions with:
+
+```powershell
+docker compose exec ingestion python -m app.rag.verify_db_access
+```
 
 ## Runtime monitoring
 
