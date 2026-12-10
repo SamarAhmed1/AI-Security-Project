@@ -6,6 +6,7 @@ FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl3t64=3.5.10-1~deb13u1 openssl=3.5.10-1~deb13u1 \
     openssl-provider-legacy=3.5.10-1~deb13u1 libzstd1=1.5.7+dfsg-1+deb13u1 \
+    libc6=2.41-12+deb13u6 libc-bin=2.41-12+deb13u6 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home --uid 10001 mcp
